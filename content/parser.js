@@ -1,0 +1,432 @@
+/* Simple MD Viewer parser (plain script, no modules). SECURITY INVARIANTS — trust boundary:
+ * 1. DOM built ONLY with createElement/createTextNode/createDocumentFragment/appendChild.
+ *    NEVER innerHTML/outerHTML/insertAdjacentHTML/document.write/createContextualFragment/
+ *    DOMParser/eval — markup in the source is inert text (textContent/createTextNode).
+ * 2. Zero network: no fetch/XHR/WebSocket; <img> is NEVER created — images become an
+ *    inert "[image: alt]" span, so viewing a file triggers no requests.
+ * 3. hrefs pass a strict allowlist (only ./-style relative, http(s), mailto, #fragment);
+ *    javascript:, data:, vbscript:, file:, absolute / or \ paths (resolve to file://UNC),
+ *    Windows drive-letter paths ("c|/x" resolves to file:///c:/x),
+ *    protocol-relative // and unknown schemes → plain text.
+ * 4. Anchors always get rel="noopener noreferrer nofollow"; target="_blank" for absolute
+ *    http(s) only.
+ * 5. DoS-bound inline scanning: linear code-span runs table, fixed character windows for
+ *    link/emphasis matching — no regex retry that can freeze the tab on adversarial input.
+ *    A step budget per parse caps the windowed scans; exceeding it throws and content.js
+ *    keeps the raw view.
+ * 6. Code highlighting builds spans with textContent only; the tokenizer (highlight.js) is
+ *    linear and spans are capped per document (HL_MAX_SPANS) - over the cap a block stays
+ *    plain text.
+ */
+var MDParser = (function () {
+  "use strict";
+  // Invariant 5 covers these too: every line regex must fail without backtracking over a
+  // long run. Hence the lookaheads that pin the fence run, the optional info group, and
+  // the s flag (a "." that stops at U+2028 sends the item spaces into a retry loop).
+  var ITEM_RE = /^( *)([-*+]|\d{1,9}[.)])( +)(.*)$/s,
+      FENCE_RE = /^( {0,3})(`{3,}(?!`)|~{3,}(?!~))[ \t]*(?:([^`\s]+)[ \t]*)?$/,
+      ATX_RE = /^( {0,3})(#{1,6})(?:[ \t]+(.*))?$/s,
+      HR_RE = /^ {0,3}(?:(?:\*[ \t]*){3,}|(?:-[ \t]*){3,}|(?:_[ \t]*){3,})$/,
+      QUOTE_RE = /^ {0,3}>/, ABS_RE = /^https?:\/\//i,
+      ESC_RE = /^\\([\\`*_{}\[\]()#+\-.!~|>%$])/,
+      AUTOLINK_RE = /^(https?:\/\/[^\s<]+|www\.[^\s<]+)/i,
+      AUTOLINK_ANGLE_RE = /^<((?:https?:\/\/|mailto:)[^\s<>]+)>/i,
+      TRAIL_PUNCT = "),.;:!?'\"`]";
+  // Invariant 5: hard bounds on inline scanning (chars) so pathological repetition
+  // (20k backticks / brackets / stars) stays linear instead of quadratic.
+  var LINK_SPAN = 1000, LINK_WIN = 2100, SPAN_MAX = 2000;
+  // Windows above are per opener, so 1 MB of unmatched openers still costs ~1e9 steps.
+  // ponytail: flat budget per input char; real documents use far less (see test/check.js).
+  var STEPS_PER_CHAR = 32, steps = 0;
+  function budget(text) { steps = 32 * 1024 + STEPS_PER_CHAR * String(text).length; }
+  function spend(n) { if ((steps -= n) < 0) throw new Error("Simple MD Viewer: parse budget exceeded"); }
+  // Invariant 6: cap highlight spans per parse; ~1 span per char of a 2 MB file is the same DOM amplification as an oversized table.
+  var HL_MAX_SPANS = 20000, hlLeft = 0;
+  function el(tag) { return document.createElement(tag); }
+  function txt(s) { return document.createTextNode(s); }
+  function codeBlock(text, info) {
+    var pre = el("pre"), code = el("code");
+    if (info) code.className = "language-" + info;
+    var t = typeof MDHighlight !== "undefined" && info ? MDHighlight.tokens(text, info, hlLeft) : null, n = 0;
+    for (var k = 0; t && k < t.length; k++) if (t[k][0] !== "") n++;
+    if (!t || n > hlLeft) code.textContent = text; // verbatim, inert
+    else {
+      spend(t.length); hlLeft -= n;
+      for (k = 0; k < t.length; k++) {
+        if (t[k][0] === "") { code.appendChild(txt(t[k][1])); continue; }
+        var s = el("span"); s.className = "md-tok-" + t[k][0]; s.textContent = t[k][1];
+        code.appendChild(s);
+      }
+    }
+    pre.appendChild(code); return pre;
+  }
+  function cleanUrl(u) { return String(u).replace(/[\s\u0000-\u001F]/g, ""); }
+  function safeUrl(raw) { // URL policy: invariant 3
+    var u = cleanUrl(raw);
+    if (!u) return false;
+    if (u.charAt(0) === "#") return true;
+    // "/abs" and "/\evil.com" resolve to file:/// or \\evil.com (UNC/SMB) on Windows.
+    if (u.charAt(0) === "/" || u.charAt(0) === "\\") return false;
+    if (/^[A-Za-z]\|/.test(u)) return false; // "c|/x" resolves to file:///c:/x (any drive)
+    var m = /^([A-Za-z][A-Za-z0-9+.\-]*):/.exec(u);
+    if (m) return /^(https?|mailto)$/i.test(m[1]); // also blocks protocol-relative //x
+    return u.indexOf("\\") === -1; // schemeless relative must not contain "\" (UNC share)
+  }
+  function makeAnchor(rawUrl, frag) {
+    var url = cleanUrl(rawUrl), a = el("a");
+    a.setAttribute("href", url);
+    a.setAttribute("rel", "noopener noreferrer nofollow");
+    if (ABS_RE.test(url)) a.setAttribute("target", "_blank");
+    a.appendChild(frag); return a;
+  }
+  function urlName(url) { return cleanUrl(url).split(/[?#]/)[0].split("/").pop() || "image"; }
+  function firstGE(arr, v) { // binary search: first value >= v in sorted arr, else -1
+    var lo = 0, hi = arr.length;
+    while (lo < hi) {
+      var mid = (lo + hi) >> 1;
+      if (arr[mid] < v) lo = mid + 1; else hi = mid;
+    }
+    return lo < arr.length ? arr[lo] : -1;
+  }
+  function findClose(s, delim, from) {
+    var d = delim.charAt(0), k = from, end = Math.min(s.length, from + SPAN_MAX), win = s.slice(0, end);
+    while (k < end) {
+      var c = s.charAt(k);
+      if (c === "\\") { k += 2; continue; }
+      if (c === "`") {
+        var run = (/^`+/.exec(win.slice(k)) || ["`"])[0], e = win.indexOf(run, k + run.length);
+        if (e !== -1) { k = e + run.length; continue; }
+        spend(end - k); // the missed lookup scanned to the window end
+      }
+      if (s.startsWith(delim, k)) {
+        if (delim.length === 1 && s.charAt(k + 1) === d) { k += 2; continue; }
+        if (delim.length === 2 && s.charAt(k + 2) === d) { k += 3; continue; }
+        if (k > from && /\s/.test(s.charAt(k - 1))) { k++; continue; }
+        spend(k - from);
+        return k;
+      }
+      k++;
+    }
+    spend(k - from);
+    return -1;
+  }
+  // s starts with "[" — returns {text, url, len} or null (no reference links).
+  // Scans at most LINK_SPAN chars from the "[" (invariant 5): a farther-away "]" is
+  // treated as literal text, which caps the per-"[" retry cost to a constant.
+  function parseLinkTarget(s) {
+    var k = 1, depth = 0;
+    while (k < s.length && k - 1 <= LINK_SPAN) {
+      var c = s.charAt(k);
+      if (c === "\\") { k += 2; continue; }
+      if (c === "[") depth++;
+      else if (c === "]") { if (depth === 0) break; depth--; }
+      k++;
+    }
+    spend(k);
+    if (k >= s.length || s.charAt(k) !== "]" || s.charAt(k + 1) !== "(") return null;
+    var text = s.slice(1, k), p = k + 2, pd = 0;
+    while (p < s.length && p - k <= LINK_SPAN) {
+      var c2 = s.charAt(p);
+      if (c2 === "\\") { p += 2; continue; }
+      if (c2 === "(") pd++;
+      else if (c2 === ")") { if (pd === 0) break; pd--; }
+      p++;
+    }
+    spend(p - k);
+    if (p >= s.length || s.charAt(p) !== ")") return null;
+    var url = s.slice(k + 2, p).trim();
+    if (/^<.*>$/.test(url)) url = url.slice(1, -1);
+    var sp = url.search(/\s/);
+    if (sp !== -1) url = url.slice(0, sp); // drop optional title
+    return { text: text, url: url, len: p + 1 };
+  }
+  function inlineLine(parent, s) {
+    var buf = "", i = 0, starts = null, bounds = null, bi = 0;
+    function flush() { if (buf) { parent.appendChild(txt(buf)); buf = ""; } }
+    while (i < s.length) {
+      var c = s.charAt(i), m, r;
+      if (c === "\\") {
+        m = ESC_RE.exec(s.slice(i, i + 2));
+        if (m) { buf += m[1]; i += 2; continue; }
+        buf += c; i++; continue;
+      }
+      if (c === "`") { // code span: takes priority, no inline parsing inside.
+        // Linear scanner (invariant 5): one pass builds backtick-run bounds + starts per
+        // length; a run of k ticks opened at i closes at the NEXT run of exactly k ticks.
+        if (!starts) {
+          starts = {}; bounds = [];
+          var q = 0;
+          while (q < s.length) {
+            if (s.charAt(q) !== "`") { q++; continue; }
+            var z = q;
+            while (s.charAt(z) === "`") z++;
+            bounds.push([q, z]);
+            (starts[z - q] || (starts[z - q] = [])).push(q);
+            q = z;
+          }
+        }
+        while (bi < bounds.length && bounds[bi][1] <= i) bi++;
+        var openEnd = 0, open = 0, cs = -1;
+        if (bi < bounds.length && bounds[bi][0] <= i) {
+          openEnd = bounds[bi][1]; open = openEnd - i;
+          cs = firstGE(starts[open] || [], openEnd);
+        }
+        if (cs !== -1) {
+          flush();
+          var t = s.slice(openEnd, cs);
+          if (/^ .* $/.test(t) && /[^\s]/.test(t)) t = t.slice(1, -1);
+          var code = el("code"); code.textContent = t; parent.appendChild(code);
+          i = cs + open; continue;
+        }
+        buf += c; i++; continue;
+      }
+      if (c === "!" && s.charAt(i + 1) === "[") { // invariant 2: never create <img>
+        r = parseLinkTarget(s.slice(i + 1, i + 1 + LINK_WIN));
+        if (r) {
+          flush();
+          var span = el("span");
+          span.className = "md-img";
+          span.textContent = "[image: " + (r.text || urlName(r.url)) + "]";
+          parent.appendChild(span); i += 1 + r.len; continue;
+        }
+        buf += c; i++; continue;
+      }
+      if (c === "[") {
+        r = parseLinkTarget(s.slice(i, i + LINK_WIN));
+        if (r) {
+          flush();
+          if (safeUrl(r.url)) { // unsafe scheme: link text only, no anchor
+            var frag = document.createDocumentFragment();
+            inlineInto(frag, r.text);
+            parent.appendChild(makeAnchor(r.url, frag));
+          } else inlineInto(parent, r.text);
+          i += r.len; continue;
+        }
+        buf += c; i++; continue;
+      }
+      if (c === "<") {
+        m = AUTOLINK_ANGLE_RE.exec(s.slice(i, i + 256)); // windowed: bounded scan
+        if (m && safeUrl(m[1])) {
+          flush();
+          var f2 = document.createDocumentFragment();
+          f2.appendChild(txt(m[1]));
+          parent.appendChild(makeAnchor(m[1], f2)); i += m[0].length; continue;
+        }
+        buf += c; i++; continue;
+      }
+      if ((c === "h" || c === "H" || c === "w" || c === "W") &&
+          !/[A-Za-z0-9/:._-]/.test(i > 0 ? s.charAt(i - 1) : "")) { // bare autolink
+        m = AUTOLINK_RE.exec(s.slice(i, i + LINK_WIN));
+        var cut = m ? m[0] : "", ce = cut.length;
+        while (ce && TRAIL_PUNCT.indexOf(cut.charAt(ce - 1)) !== -1) ce--;
+        cut = cut.slice(0, ce);
+        if (cut) {
+          flush();
+          var f3 = document.createDocumentFragment();
+          f3.appendChild(txt(cut));
+          parent.appendChild(makeAnchor(/^www\./i.test(cut) ? "https://" + cut : cut, f3));
+          i += cut.length; continue;
+        }
+        buf += c; i++; continue;
+      }
+      if (c === "~" && s.charAt(i + 1) === "~") {
+        var sc = findClose(s, "~~", i + 2);
+        if (sc > i + 2) {
+          flush();
+          var del = el("del");
+          inlineInto(del, s.slice(i + 2, sc));
+          parent.appendChild(del); i = sc + 2; continue;
+        }
+        buf += c; i++; continue;
+      }
+      if (c === "*" || (c === "_" && !(i > 0 && /[A-Za-z0-9]/.test(s.charAt(i - 1))))) {
+        var n = 0;
+        while (n < 4 && s.charAt(i + n) === c) n++; // count capped (invariant 5)
+        var dn = Math.min(n, 3), delim = c.repeat(dn);
+        var open = i + dn, close = findClose(s, delim, open);
+        if (close > open) {
+          flush();
+          var strong = null, wrap;
+          if (dn === 3) { strong = el("strong"); wrap = el("em"); strong.appendChild(wrap); }
+          else if (dn === 2) { strong = el("strong"); wrap = strong; }
+          else wrap = el("em");
+          inlineInto(wrap, s.slice(open, close));
+          parent.appendChild(strong || wrap); i = close + dn; continue;
+        }
+      }
+      buf += c; i++;
+    }
+    flush();
+  }
+  function inlineInto(parent, text) {
+    var lines = String(text).split("\n");
+    for (var k = 0; k < lines.length; k++) {
+      var line = lines[k], br = false; // two trailing spaces or trailing \ => <br>
+      if (line.endsWith("  ")) {
+        br = true;
+        var le = line.length;
+        while (line.charAt(le - 1) === " ") le--;
+        line = line.slice(0, le);
+      }
+      else if (/(^|[^\\])\\$/.test(line)) { br = true; line = line.slice(0, -1); }
+      inlineLine(parent, line);
+      if (k < lines.length - 1) parent.appendChild(br ? el("br") : txt(" "));
+    }
+  }
+  function tokenizeInline(text) {
+    budget(text);
+    var frag = document.createDocumentFragment();
+    inlineInto(frag, text); return frag;
+  }
+  function isBlockStart(line) {
+    return line.trim() === "" || FENCE_RE.test(line) || ATX_RE.test(line) ||
+      HR_RE.test(line) || QUOTE_RE.test(line) || ITEM_RE.test(line);
+  }
+  function splitRow(line) { // pipe-table row -> trimmed cells, honoring \|
+    var s = line.trim();
+    if (s.charAt(0) === "|") s = s.slice(1);
+    if (s.charAt(s.length - 1) === "|" && s.charAt(s.length - 2) !== "\\") s = s.slice(0, -1);
+    var cells = [], b = "";
+    for (var k = 0; k < s.length; k++) {
+      if (s.charAt(k) === "\\" && s.charAt(k + 1) === "|") { b += "\\|"; k++; continue; }
+      if (s.charAt(k) === "|") { cells.push(b); b = ""; continue; }
+      b += s.charAt(k);
+    }
+    cells.push(b);
+    return cells.map(function (x) { return x.trim(); });
+  }
+  function isTableSep(line) {
+    if (!line || line.indexOf("-") === -1 || line.indexOf("|") === -1) return false;
+    var cells = splitRow(line);
+    return cells.length > 0 && cells.every(function (c) { return /^:?-{1,}:?$/.test(c); });
+  }
+  function alignOf(cell) {
+    var l = cell.charAt(0) === ":", r = cell.charAt(cell.length - 1) === ":";
+    return l && r ? "center" : l ? "left" : r ? "right" : "";
+  }
+  function blockTable(lines, i, out) {
+    var aligns = splitRow(lines[i + 1]).map(alignOf);
+    var table = el("table"), thead = el("thead"), htr = el("tr");
+    splitRow(lines[i]).forEach(function (cell, k) {
+      var th = el("th");
+      if (aligns[k]) th.className = "md-al-" + aligns[k];
+      inlineInto(th, cell); htr.appendChild(th);
+    });
+    thead.appendChild(htr); table.appendChild(thead);
+    var body = el("tbody"), j = i + 2;
+    while (j < lines.length && lines[j].trim() !== "" && lines[j].indexOf("|") !== -1 && !isBlockStart(lines[j])) {
+      // A row emits aligns.length cells whatever its length; cap cells at ~1 per input char.
+      spend(STEPS_PER_CHAR * aligns.length);
+      var cells = splitRow(lines[j]), tr = el("tr");
+      for (var k2 = 0; k2 < aligns.length; k2++) {
+        var td = el("td");
+        if (aligns[k2]) td.className = "md-al-" + aligns[k2];
+        inlineInto(td, cells[k2] || ""); tr.appendChild(td);
+      }
+      body.appendChild(tr); j++;
+    }
+    if (body.children.length) table.appendChild(body);
+    out.appendChild(table); return j;
+  }
+  function blockList(lines, i, out) {
+    var first = ITEM_RE.exec(lines[i]);
+    var listIndent = first[1].length, ordered = /\d/.test(first[2]);
+    var list = el(ordered ? "ol" : "ul"), j = i;
+    while (j < lines.length) {
+      var m = ITEM_RE.exec(lines[j]);
+      if (!m || m[1].length !== listIndent || /\d/.test(m[2]) !== ordered) break;
+      var prefixLen = m[0].length - m[4].length, itemLines = [m[4]];
+      j++;
+      while (j < lines.length) { // item continuation: indented, blank, lazy
+        var l = lines[j], blank = l.trim() === "", ind = blank ? -1 : l.search(/\S/);
+        if (ind >= prefixLen) { itemLines.push(l.slice(prefixLen)); j++; continue; }
+        if (blank) {
+          var k = j;
+          while (k < lines.length && lines[k].trim() === "") k++;
+          if (k < lines.length && lines[k].search(/\S/) >= prefixLen) {
+            for (; j < k; j++) itemLines.push("");
+            continue;
+          }
+          break;
+        }
+        var sm = ITEM_RE.exec(l);
+        if (sm) {
+          if (sm[1].length > listIndent) { itemLines.push(l.slice(listIndent)); j++; continue; }
+          break;
+        }
+        if (isBlockStart(l)) break;
+        itemLines.push(l.trim()); j++; // lazy continuation
+      }
+      var li = el("li");
+      var needsBlocks = itemLines.some(function (x) { return x.trim() === ""; }) ||
+        itemLines.slice(1).some(function (x) { return x.trim() !== ""; });
+      if (needsBlocks) parseBlocks(itemLines, li);
+      else inlineInto(li, itemLines[0]);
+      list.appendChild(li);
+    }
+    out.appendChild(list); return j;
+  }
+  function parseBlocks(lines, out) {
+    var i = 0, cost = lines.length;
+    for (var c = 0; c < lines.length; c++) cost += lines[c].length;
+    spend(cost); // nested lists/quotes re-copy their lines once per level
+    while (i < lines.length) {
+      var line = lines[i], m;
+      if (line.trim() === "") { i++; continue; }
+      if (FENCE_RE.test(line)) {
+        m = FENCE_RE.exec(line);
+        var ch = m[2].charAt(0), buf = [], j = i + 1;
+        var closeRe = new RegExp("^ {0,3}\\" + ch + "{" + m[2].length + ",}[ \\t]*$");
+        while (j < lines.length && !closeRe.test(lines[j])) { buf.push(lines[j]); j++; }
+        if (j < lines.length) j++;
+        out.appendChild(codeBlock(buf.join("\n"), m[3])); i = j; continue;
+      }
+      if (HR_RE.test(line)) { out.appendChild(el("hr")); i++; continue; }
+      if (ATX_RE.test(line)) {
+        m = ATX_RE.exec(line);
+        var h = el("h" + m[2].length);
+        inlineInto(h, (m[3] || "").trim().replace(/\s#+$/, "").trim());
+        out.appendChild(h); i++; continue;
+      }
+      if (QUOTE_RE.test(line)) { // recursive: strip one ">" level, re-parse
+        var inner = [];
+        while (i < lines.length) {
+          var q = lines[i];
+          if (QUOTE_RE.test(q)) { inner.push(q.replace(/^ {0,3}> ?/, "")); i++; continue; }
+          if (q.trim() !== "" && inner.length && !isBlockStart(q)) { inner.push(q); i++; continue; }
+          break;
+        }
+        var bq = el("blockquote");
+        parseBlocks(inner, bq); out.appendChild(bq); continue;
+      }
+      if (line.indexOf("|") !== -1 && i + 1 < lines.length && isTableSep(lines[i + 1])) { i = blockTable(lines, i, out); continue; }
+      if (line.search(/\S/) >= 4) { // indented code, verbatim
+        var buf2 = [];
+        while (i < lines.length && (lines[i].trim() === "" || lines[i].search(/\S/) >= 4)) {
+          buf2.push(lines[i].trim() === "" ? "" : lines[i].slice(4)); i++;
+        }
+        while (buf2.length && buf2[buf2.length - 1] === "") buf2.pop();
+        out.appendChild(codeBlock(buf2.join("\n"), "")); continue;
+      }
+      if (ITEM_RE.test(line)) { i = blockList(lines, i, out); continue; }
+      if (i + 1 < lines.length && /^ {0,3}=+ *$/.test(lines[i + 1])) { // setext h1
+        var h1 = el("h1"); inlineInto(h1, line.trim()); out.appendChild(h1); i += 2; continue;
+      }
+      if (i + 1 < lines.length && /^ {0,3}-+ *$/.test(lines[i + 1])) { // setext h2
+        var h2 = el("h2"); inlineInto(h2, line.trim()); out.appendChild(h2); i += 2; continue;
+      }
+      var para = [line.replace(/^[ \t]+/, "")]; i++;
+      while (i < lines.length && !isBlockStart(lines[i])) { para.push(lines[i].replace(/^[ \t]+/, "")); i++; }
+      var p = el("p");
+      inlineInto(p, para.join("\n")); out.appendChild(p);
+    }
+  }
+  function parse(text) {
+    budget(text);
+    hlLeft = HL_MAX_SPANS;
+    var frag = document.createDocumentFragment();
+    parseBlocks(String(text == null ? "" : text).replace(/\r\n?/g, "\n").split("\n"), frag);
+    return frag;
+  }
+  return { parse: parse, tokenizeInline: tokenizeInline, isSafeUrl: safeUrl };
+})();

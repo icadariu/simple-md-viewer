@@ -1,0 +1,435 @@
+"use strict";
+// Run: node test/check.js -- exits non-zero on any security/behavior regression.
+// ponytail: hand-rolled fake DOM covering only what parser.js/content.js touch; swap for jsdom if it grows.
+const assert = require("assert"), fs = require("fs"), path = require("path"), vm = require("vm");
+const read = (f) => fs.readFileSync(path.join(__dirname, "..", f), "utf8");
+
+function el(tag) {
+  return {
+    tagName: tag.toUpperCase(), childNodes: [], attrs: {}, dataset: {}, listeners: {}, className: "", _t: "",
+    style: { props: {}, setProperty(k, v) { this.props[k] = v; } },
+    classList: { set: new Set(), toggle(c, on) { on ? this.set.add(c) : this.set.delete(c); }, contains(c) { return this.set.has(c); } },
+    appendChild(c) { this.childNodes.push(c); return c; },
+    replaceChildren(...c) { this.childNodes = c; },
+    setAttribute(k, v) { this.attrs[k] = v; },
+    addEventListener(t, f) { this.listeners[t] = f; },
+    setPointerCapture(id) { this.captured = id; },
+    // Like the real DOM: getter concatenates own text + descendants; setter replaces all children.
+    get textContent() { return this._t + this.childNodes.map((n) => n.data !== undefined ? n.data : n.textContent).join(""); },
+    set textContent(v) { this._t = String(v); this.childNodes = []; },
+    get childElementCount() { return this.childNodes.length; },
+    get firstElementChild() { return this.childNodes[0]; },
+    get children() { return this.childNodes.filter((n) => n.tagName); },
+  };
+}
+const text = (n) => n.data !== undefined ? n.data : n.textContent;
+function newDoc(raw, contentType = "text/markdown") {
+  const pre = el("pre"), body = el("body");
+  pre.textContent = raw; body.appendChild(pre);
+  const root = el("html");
+  globalThis.document = {
+    createElement: el, createTextNode: (s) => ({ data: s }), createDocumentFragment: () => el("#frag"),
+    documentElement: root, body, contentType, head: el("head"),
+  };
+  return { pre, body, root };
+}
+
+newDoc("");
+vm.runInThisContext(read("content/parser.js"));
+vm.runInThisContext(read("content/highlight.js"));
+const parser = globalThis.MDParser;
+
+// 1. URL allowlist: only #frag, relative, http(s), mailto.
+for (const u of ["javascript:alert(1)", "JaVa\tScRiPt:x", " javascript:x", "\u0001javascript:x", "data:text/html,x",
+  "vbscript:x", "file:///etc/passwd", "//evil.com", "/\\evil", "/etc/passwd", "a\\b", "c|/Windows/System32", "D|/x", "c|"]) assert.strictEqual(parser.isSafeUrl(u), false, u);
+for (const u of ["#x", "./a.md", "a.md", "https://x", "HTTP://x", "mailto:a@b", "./c|/x"]) assert.strictEqual(parser.isSafeUrl(u), true, u);
+// 1b. A bare www. autolink gets https:// whatever its case; without it the href is a relative or odd-scheme URL that skipped the allowlist.
+for (const [md, href] of [["www.x.io", "https://www.x.io"], ["WWW.X.io", "https://WWW.X.io"], ["Www.b:c", "https://Www.b:c"]])
+  assert.strictEqual(parser.parse(md).childNodes[0].childNodes[0].attrs.href, href, md);
+
+// 2. Images become plain-text placeholders (no <img>, no pictographs).
+assert.strictEqual(text(parser.parse("![logo](x.png)")), "[image: logo]");
+assert.strictEqual(text(parser.parse("![](a/b.png)")), "[image: b.png]");
+
+// 2b. Bounded cost: adversarial input either renders or throws (content.js falls back to
+// raw) quickly; before the fix these took seconds to hours. Real documents never throw.
+const fast = (name, s) => {
+  const t = Date.now();
+  try { parser.parse(s); } catch (e) { /* budget exceeded: raw view */ }
+  assert(Date.now() - t < 500, name + ": " + (Date.now() - t) + "ms");
+};
+fast("list + blank lines", "- a" + "\n".repeat(60000) + "  b");
+fast("ATX heading spaces", "# a" + " ".repeat(60000) + "b");
+fast("trailing-space regex", "a" + " ".repeat(200000) + "b  ");
+fast("url trailing punct", ("http://" + ")".repeat(2000) + "a ").repeat(1000));
+fast("tildes", "a" + "~".repeat(1000000));
+fast("brackets", "[".repeat(1000000));
+fast("image brackets", "![".repeat(500000));
+fast("nested list staircase", Array.from({ length: 2000 }, (_, k) => " ".repeat(k) + "- x").join("\n"));
+fast("table amplification", "|" + "a|".repeat(500) + "\n|" + "-|".repeat(500) + "\n" + "|\n".repeat(500));
+fast("emphasis over unmatched backticks", "*a ".repeat(500) + "`".repeat(1000) + "a".repeat(100000));
+// Regex backtracking is not charged to the step budget: these lines made FENCE_RE and ITEM_RE quadratic.
+fast("fence tildes + backtick", "~".repeat(100000) + "`");
+fast("fence info after spaces", "```" + " ".repeat(100000) + "x y");
+fast("list item + U+2028", "-" + " ".repeat(100000) + "\u2028x");
+for (const [md, tag, cls] of [["~~~\na\n~~~", "PRE", ""], ["````  js  \na\n````", "PRE", "language-js"], ["~~~ a~b\nx\n~~~", "PRE", "language-a~b"],
+  ["~~~~~\na\n~~~~~", "PRE", ""], ["```a`b", "P"], ["``` a b", "P"], ["- a\u2028b", "UL"]]) {
+  const n = parser.parse(md).childNodes[0];
+  assert.strictEqual(n.tagName, tag, JSON.stringify(md));
+  if (tag === "PRE") assert.strictEqual(n.childNodes[0].className, cls, JSON.stringify(md));
+}
+const docs = read("test/test.md") + "\n\n" + read("README.md") + "\n\n" + read("docs/demo.md") + "\n\n";
+assert.doesNotThrow(() => parser.parse(docs.repeat(Math.floor(2000000 / docs.length))));
+assert.strictEqual(text(parser.parse("# Title ##")), "Title");
+assert.strictEqual(text(parser.parse("# a#")), "a#");
+assert.strictEqual(parser.parse("# a\u2028b").childNodes[0].tagName, "H1"); // U+2028 is not a line ending
+assert.strictEqual(parser.parse("a  \nb").childNodes[0].childNodes.map((n) => n.tagName || n.data).join("|"), "a|BR|b");
+assert.strictEqual(parser.parse("see http://x.io/a).").childNodes[0].childNodes[1].attrs.href, "http://x.io/a");
+
+// 2c. Syntax highlighting: exact token sequences, lossless, inert, bounded.
+const toks = (md) => {
+  const code = parser.parse(md).childNodes[0].childNodes[0]; // PRE > CODE
+  return code.childNodes.map((n) => [n.tagName === "SPAN" ? n.className.replace(/^md-tok-/, "") : "", text(n)]);
+};
+const fence = (lang, body) => "```" + lang + "\n" + body + "\n```";
+for (const [lang, body, want] of [
+  ["bash", 'export FOO="a $B" # c', [["kw", "export"], ["", " FOO="], ["str", '"a $B"'], ["", " "], ["com", "# c"]]],
+  ["bash", "echo ${X} $1 a#b", [["", "echo "], ["var", "${X}"], ["", " "], ["var", "$1"], ["", " a#b"]]],
+  ["yaml", "- name: web # c", [["", "- "], ["key", "name"], ["", ": web "], ["com", "# c"]]],
+  ["yaml", "  replicas: 3", [["", "  "], ["key", "replicas"], ["", ": "], ["num", "3"]]],
+  ["yaml", 'url: "http://x"', [["key", "url"], ["", ": "], ["str", '"http://x"']]],
+  ["hcl", 'resource "aws_s3_bucket" "b" {', [["kw", "resource"], ["", " "], ["str", '"aws_s3_bucket"'], ["", " "], ["str", '"b"'], ["", " {"]]],
+  ["hcl", '  acl = "private" // c', [["", "  "], ["key", "acl"], ["", " = "], ["str", '"private"'], ["", " "], ["com", "// c"]]],
+  ["json", '{"a": 1, "b": [true, "x"]}', [["", "{"], ["key", '"a"'], ["", ": "], ["num", "1"], ["", ", "], ["key", '"b"'], ["", ": ["], ["kw", "true"], ["", ", "], ["str", '"x"'], ["", "]}"]]],
+  ["go", "func main() { s := `a` /* c */ }", [["kw", "func"], ["", " main() { s := "], ["str", "`a`"], ["", " "], ["com", "/* c */"], ["", " }"]]],
+  ["python", "def f(x): return 'a' # c", [["kw", "def"], ["", " f(x): "], ["kw", "return"], ["", " "], ["str", "'a'"], ["", " "], ["com", "# c"]]],
+  ["dockerfile", "FROM alpine:3.20", [["kw", "FROM"], ["", " alpine:"], ["num", "3.20"]]],
+  ["dockerfile", 'RUN echo "hi" # c', [["kw", "RUN"], ["", " echo "], ["str", '"hi"'], ["", " "], ["com", "# c"]]],
+]) {
+  const got = toks(fence(lang, body));
+  assert.deepStrictEqual(got, want, lang + ": " + body);
+  assert.strictEqual(got.map((t) => t[1]).join(""), body, lang + ": lossless");
+}
+{ // inert: only text nodes and spans, text unchanged
+  const body = "<script>alert(1)</script> echo $X";
+  const code = parser.parse(fence("bash", body)).childNodes[0].childNodes[0];
+  assert(code.childNodes.every((n) => n.data !== undefined || n.tagName === "SPAN"));
+  assert.strictEqual(text(code), body);
+}
+{ // unknown or missing language: plain text, no spans
+  const pc = (md) => parser.parse(md).childNodes[0].childNodes[0];
+  const ruby = pc(fence("ruby", "def x; end # c"));
+  assert.strictEqual(ruby.className, "language-ruby");
+  assert.strictEqual(ruby.childNodes.length <= 1 ? text(ruby) : null, "def x; end # c");
+  assert(!ruby.childNodes.some((n) => n.tagName === "SPAN"));
+  const none = pc(fence("", "echo $X"));
+  assert.strictEqual(none.className, "");
+  assert.strictEqual(text(none), "echo $X");
+  assert(!none.childNodes.some((n) => n.tagName === "SPAN"));
+}
+{ // span cap: an oversized block falls back to plain and leaves the allowance for later blocks
+  const frag = parser.parse(fence("yaml", "a: 1\n".repeat(29999) + "a: 1") + "\n\n" + fence("bash", "echo $X"));
+  const [big, small] = frag.childNodes.map((p) => p.childNodes[0]);
+  assert(!big.childNodes.some((n) => n.tagName === "SPAN"));
+  assert(small.childNodes.some((n) => n.tagName === "SPAN" && n.className === "md-tok-var"));
+}
+// "x" prefix keeps a backtick run from being read as a closing fence
+fast("hl bash quotes", fence("bash", '"'.repeat(1e6)));
+fast("hl bash ${", fence("bash", "${".repeat(5e5)));
+fast("hl bash $", fence("bash", "$".repeat(1e6)));
+fast("hl go /*", fence("go", "/*".repeat(5e5)));
+fast("hl go backticks", fence("go", "x" + "`".repeat(1e6)));
+fast("hl yaml a:", fence("yaml", "a:".repeat(1e6)));
+fast("hl yaml dashes", fence("yaml", "- - - \n".repeat(3e5)));
+fast("hl json", fence("json", "1,".repeat(1e6)));
+fast("hl hcl", fence("hcl", "a=".repeat(1e6)));
+
+// 3. Source invariants: no HTML sinks, no pictographs.
+for (const f of ["content/parser.js", "content/highlight.js", "content/content.js", "content/style.css", "manifest.json", "popup/popup.js", "popup/popup.html"]) {
+  const src = read(f);
+  assert(!/\.(innerHTML|outerHTML)\b|insertAdjacentHTML\(|document\.write\(|createContextualFragment\(|new DOMParser|\beval\(|new Function/.test(src), f + ": HTML/code sink");
+  assert(!/\p{Extended_Pictographic}/u.test(src), f + ": pictograph");
+}
+
+// 3b. Theme CSS contract: every color is light-dark(); the data attribute (not a media query) picks the scheme.
+const css = read("content/style.css");
+assert(!css.includes("prefers-color-scheme"), "style.css: media query");
+assert(css.includes("light-dark("), "style.css: light-dark()");
+assert(/html\[data-md-reader="1"\]\s*\{[^}]*color-scheme:\s*light dark/.test(css), "style.css: auto scheme");
+assert(/html\[data-md-reader-theme="light"\]\s*\{[^}]*color-scheme:\s*light\s*;/.test(css), "style.css: light scheme");
+assert(/html\[data-md-reader-theme="dark"\]\s*\{[^}]*color-scheme:\s*dark\s*;/.test(css), "style.css: dark scheme");
+
+assert(/html\[data-md-reader-hl="off"\]/.test(css) && css.includes(".md-tok-kw"), "style.css: highlight toggle + tokens");
+
+// 4. Manifest: key allowlist (no background, no host_permissions), Markdown-only scope: local files plus one web host.
+const m = JSON.parse(read("manifest.json"));
+assert.deepStrictEqual(Object.keys(m).sort(),
+  ["action", "browser_specific_settings", "content_scripts", "description", "icons", "manifest_version", "name", "permissions", "version"]);
+assert.deepStrictEqual(m.permissions, ["activeTab", "storage"]);
+assert.strictEqual(m.action.default_popup, "popup/popup.html");
+assert.deepStrictEqual(m.content_scripts.map((c) => c.matches),
+  [["file://*/*.md", "file://*/*.markdown", "file://*/*.mdown", "file://*/*.mkd",
+    // "?*" twins: match patterns see the query string, and private files carry ?token=
+    ...["md", "markdown", "mdown", "mkd"].flatMap((x) => ["", "?*"].map((q) => "https://raw.githubusercontent.com/*." + x + q))]]);
+assert.deepStrictEqual(m.content_scripts[0].js, ["content/parser.js", "content/highlight.js", "content/content.js"]);
+
+// Fake browser.storage.local: get() resolves defaults overlaid with the store; reset() per case.
+const fake = {
+  store: {}, calls: [], fail: false, changed: null,
+  reset(store = {}) { this.store = { ...store }; this.calls = []; this.fail = false; this.changed = null; },
+};
+globalThis.browser = { storage: { local: {
+  get: (defaults) => fake.fail ? Promise.reject(new Error("storage down")) : Promise.resolve({ ...defaults, ...fake.store }),
+  set: (o) => { Object.assign(fake.store, o); fake.calls.push(o); return Promise.resolve(); },
+}, onChanged: { addListener: (f) => { fake.changed = f; } } } };
+globalThis.getComputedStyle = () => ({ fontSize: "16px" });
+globalThis.location = { pathname: "/notes.md" };
+const settle = () => new Promise(setImmediate);
+
+(async () => {
+// 5. content.js: renders by default, one button toggles to the original <pre> node and back.
+const content = read("content/content.js");
+const ev = (o) => ({ pointerId: 1, prevented: false, preventDefault() { this.prevented = true; }, ...o });
+const run = async (raw, store) => { fake.reset(store); const r = newDoc(raw); vm.runInThisContext(content); await settle(); return r; };
+let d = await run("# Hi");
+const [toc, splitter, article, bar] = d.body.childNodes;
+assert.deepStrictEqual(bar.children.map((n) => n.tagName), ["BUTTON"]); // widths live in the toolbar popup
+const btn = bar.childNodes[0];
+assert.strictEqual(article.tagName, "ARTICLE");
+assert.strictEqual(text(btn), "Raw");
+assert(d.body.classList.contains("mdreader-rendered"));
+btn.listeners.click();
+assert.deepStrictEqual(d.body.childNodes, [d.pre, bar]);
+assert.strictEqual(d.pre.textContent, "# Hi");
+assert.strictEqual(text(btn), "Rendered");
+assert(!d.body.classList.contains("mdreader-rendered"));
+btn.listeners.click();
+assert.deepStrictEqual(d.body.childNodes, [toc, splitter, article, bar]);
+
+// 5a. DNS prefetch is switched off on a page we render: Firefox would otherwise look up the host of every link in a local file.
+assert.deepStrictEqual(document.head.childNodes.map((n) => [n.tagName, n.attrs["http-equiv"], n.attrs.content]), [["META", "x-dns-prefetch-control", "off"]]);
+
+// 5b. Stored settings drive the CSS vars: defaults, values, full width, clamping, live update, storage failure.
+const vars = (d) => [d.body.style.props["--mdreader-width"], d.body.style.props["--mdreader-toc-width"]];
+assert.deepStrictEqual(vars(d), ["46rem", "14rem"]);
+assert.strictEqual(d.root.dataset.mdReaderTheme, "auto");
+d = await run("# Hi", { readingWidth: 120, tocWidth: 20 });
+assert.deepStrictEqual(vars(d), ["120rem", "20rem"]);
+d = await run("# Hi", { full: true });
+assert.strictEqual(d.body.style.props["--mdreader-width"], "none");
+d = await run("# Hi", { readingWidth: "x", tocWidth: 9999 });
+assert.deepStrictEqual(vars(d), ["46rem", "40rem"]);
+d = await run("# Hi", { readingWidth: 1, tocWidth: 1 });
+assert.deepStrictEqual(vars(d), ["30rem", "8rem"]);
+for (const [theme, want] of [["dark", "dark"], ["light", "light"], ["evil", "auto"], [1, "auto"]]) {
+  d = await run("# Hi", { theme });
+  assert.strictEqual(d.root.dataset.mdReaderTheme, want, String(theme));
+}
+d = await run("# Hi");
+fake.store = { theme: "dark" };
+fake.changed({ theme: { newValue: "dark" } }, "local");
+await settle();
+assert.strictEqual(d.root.dataset.mdReaderTheme, "dark");
+fake.store = { readingWidth: 80 };
+fake.changed({ readingWidth: { newValue: 80 } }, "local");
+await settle();
+assert.strictEqual(d.body.style.props["--mdreader-width"], "80rem");
+assert.strictEqual(d.root.dataset.mdReaderHl, "on");
+d = await run("# Hi", { highlight: false });
+assert.strictEqual(d.root.dataset.mdReaderHl, "off");
+d = await run("# Hi");
+assert.strictEqual(d.root.dataset.mdReaderHl, "on");
+fake.store = { highlight: false };
+fake.changed({ highlight: { newValue: false } }, "local");
+await settle();
+assert.strictEqual(d.root.dataset.mdReaderHl, "off");
+fake.reset(); fake.fail = true;
+d = newDoc("# Hi");
+vm.runInThisContext(content);
+await settle();
+assert.strictEqual(d.body.childNodes[0].tagName, "NAV");
+assert.strictEqual(d.body.childNodes[1].className, "mdreader-splitter");
+assert.strictEqual(d.body.childNodes[2].tagName, "ARTICLE");
+assert(d.body.classList.contains("mdreader-rendered"));
+assert.deepStrictEqual(vars(d), ["46rem", "14rem"]);
+assert.strictEqual(d.root.dataset.mdReaderTheme, "auto");
+
+// 5c. ToC: nav of heading links, ids on headings.
+d = await run("# A\n## B");
+{
+  const [toc, , article] = d.body.childNodes;
+  assert.strictEqual(toc.tagName, "NAV");
+  assert.strictEqual(toc.className, "mdreader-toc");
+  assert.strictEqual(toc.attrs["aria-label"], "Table of contents");
+  assert.strictEqual(toc.childNodes.length, 2);
+  toc.childNodes.forEach((a, i) => {
+    assert.strictEqual(a.tagName, "A");
+    assert.strictEqual(a.attrs.href, "#mdreader-h" + i);
+    assert.strictEqual(text(a), ["A", "B"][i]);
+    assert(a.className.includes("mdreader-toc-l" + (i + 1)), a.className);
+  });
+  const heads = article.childNodes[0].children; // fake appendChild keeps the fragment as one child
+  assert.strictEqual(heads[0].id, "mdreader-h0");
+  assert.strictEqual(heads[1].id, "mdreader-h1");
+}
+
+// 5e. Splitter: ARIA attrs, pointer drag (save on release only), keyboard.
+d = await run("# Hi");
+{
+  const sp = d.body.childNodes[1], tw = () => d.body.style.props["--mdreader-toc-width"];
+  assert.strictEqual(sp.className, "mdreader-splitter");
+  assert.deepStrictEqual(sp.attrs, { role: "separator", "aria-orientation": "vertical", tabindex: "0",
+    "aria-label": "Resize table of contents", "aria-valuemin": "8", "aria-valuemax": "40", "aria-valuenow": "14" });
+  sp.listeners.pointermove(ev({ clientX: 999 })); // not dragging
+  assert.strictEqual(tw(), "14rem");
+  const down = ev({ clientX: 224 });
+  sp.listeners.pointerdown(down);
+  assert.strictEqual(down.prevented, true);
+  assert.strictEqual(sp.captured, 1);
+  sp.listeners.pointermove(ev({ clientX: 320 }));
+  assert.strictEqual(tw(), "20rem");
+  assert.strictEqual(sp.attrs["aria-valuenow"], "20");
+  assert.strictEqual(fake.calls.length, 0);
+  sp.listeners.pointerup(ev({}));
+  assert.strictEqual(fake.calls.length, 1);
+  assert.deepStrictEqual(fake.calls[0], { tocWidth: 20 });
+  sp.listeners.pointermove(ev({ clientX: 480 }));
+  assert.strictEqual(tw(), "20rem");
+  sp.listeners.pointerdown(ev({ clientX: 320 }));
+  sp.listeners.pointermove(ev({ clientX: 10000 }));
+  assert.strictEqual(tw(), "40rem");
+  sp.listeners.pointermove(ev({ clientX: 0 }));
+  assert.strictEqual(tw(), "8rem");
+  sp.listeners.pointercancel(ev({}));
+  assert.deepStrictEqual(fake.calls[fake.calls.length - 1], { tocWidth: 8 });
+  sp.listeners.pointerdown(ev({ clientX: 128 }));
+  sp.listeners.pointermove(ev({ clientX: 250 }));
+  assert.strictEqual(tw(), "15.6rem");
+  sp.listeners.pointerup(ev({}));
+}
+d = await run("# Hi", { tocWidth: 20 });
+assert.strictEqual(d.body.childNodes[1].attrs["aria-valuenow"], "20");
+d = await run("# Hi");
+{
+  const sp = d.body.childNodes[1], tw = () => d.body.style.props["--mdreader-toc-width"];
+  const right = ev({ key: "ArrowRight" });
+  sp.listeners.keydown(right);
+  assert.strictEqual(tw(), "15rem");
+  assert.deepStrictEqual(fake.calls[fake.calls.length - 1], { tocWidth: 15 });
+  assert.strictEqual(right.prevented, true);
+  sp.listeners.keydown(ev({ key: "ArrowLeft" }));
+  assert.strictEqual(tw(), "14rem");
+  assert.deepStrictEqual(fake.calls[fake.calls.length - 1], { tocWidth: 14 });
+  const n = fake.calls.length;
+  sp.listeners.keydown(ev({ key: "a" }));
+  assert.strictEqual(fake.calls.length, n);
+  assert.strictEqual(tw(), "14rem");
+}
+d = await run("# Hi", { tocWidth: 40 });
+d.body.childNodes[1].listeners.keydown(ev({ key: "ArrowRight" }));
+assert.strictEqual(d.body.style.props["--mdreader-toc-width"], "40rem");
+
+// 5d. No headings: no ToC.
+d = await run("plain text");
+{
+  const [article, bar] = d.body.childNodes;
+  assert.strictEqual(d.body.childNodes.length, 2);
+  assert.strictEqual(article.tagName, "ARTICLE");
+  assert.deepStrictEqual(bar.children.map((n) => n.tagName), ["BUTTON"]);
+}
+d = await run("#\n\ntext"); // empty heading: no unlabeled ToC link
+assert.strictEqual(d.body.childNodes[0].tagName, "ARTICLE");
+
+// 6. Oversized file: page left untouched.
+d = await run("x".repeat(2 * 1024 * 1024 + 1));
+assert.deepStrictEqual(d.body.childNodes, [d.pre]);
+assert.deepStrictEqual(document.head.childNodes, []);
+
+// 6b. Content type gate: a text/html page with a lone <pre> can run its own scripts, so never touch it.
+for (const [type, want] of [["text/plain", true], ["text/markdown", true], ["text/html", false], ["application/xhtml+xml", false]]) {
+  fake.reset();
+  d = newDoc("# Hi", type);
+  vm.runInThisContext(content);
+  await settle();
+  assert.strictEqual(d.body.classList.contains("mdreader-rendered"), want, type);
+  if (!want) assert.deepStrictEqual(d.body.childNodes, [d.pre], type);
+}
+
+// 6c. Path gate: match patterns also see the query string ("/evil.txt?x=.md" matches "*.md"), so the path itself must end in a Markdown extension.
+for (const [pathname, want] of [["/a/notes.md", true], ["/a.markdown", true], ["/a.mdown", true], ["/a.mkd", true],
+  ["/evil.txt", false], ["/a.md.html", false], ["/md", false], ["/a.MD", false]]) {
+  location.pathname = pathname;
+  d = await run("# Hi");
+  assert.strictEqual(d.body.classList.contains("mdreader-rendered"), want, pathname);
+  if (!want) assert.deepStrictEqual(d.body.childNodes, [d.pre], pathname);
+}
+location.pathname = "/notes.md";
+
+// 7. Parser throws: stay on raw.
+globalThis.MDParser = { parse() { throw new Error("boom"); } };
+d = await run("# Hi");
+assert.strictEqual(d.body.childNodes[0], d.pre);
+assert(!d.body.classList.contains("mdreader-rendered"));
+
+// 8. Popup: controls load from storage, write back on change, Full disables the width slider.
+fake.reset({ readingWidth: 90, full: true, theme: "dark" });
+const ctl = { width: el("input"), full: el("input"), theme: el("select"), hl: el("input") };
+newDoc("");
+globalThis.document.getElementById = (id) => ctl[id];
+const popup = { opened: [], closed: 0 };
+globalThis.window = { close() { popup.closed++; } };
+const openPopup = async (url) => {
+  popup.opened = []; popup.closed = 0;
+  browser.tabs = {
+    query: (q) => { assert.deepStrictEqual(q, { active: true, currentWindow: true }); return Promise.resolve([{ url, index: 3 }]); },
+    create: (o) => { popup.opened.push(o); return Promise.resolve(); },
+  };
+  vm.runInThisContext(read("popup/popup.js"));
+  await settle();
+};
+await openPopup("file:///tmp/a.md");
+assert.strictEqual(String(ctl.width.value), "90");
+assert.strictEqual(ctl.full.checked, true);
+assert(!ctl.width.disabled); // slider stays usable under Full width
+assert.strictEqual(ctl.theme.value, "dark");
+assert.strictEqual(ctl.hl.checked, true); // no stored highlight key: default on
+fake.calls.length = 0;
+ctl.width.value = "100"; ctl.width.listeners.input(); // moving it leaves Full width in one write
+assert.deepStrictEqual(fake.calls[fake.calls.length - 1], { readingWidth: 100, full: false });
+assert.strictEqual(ctl.full.checked, false);
+ctl.width.value = "110"; ctl.width.listeners.input();
+assert.deepStrictEqual(fake.calls[fake.calls.length - 1], { readingWidth: 110 });
+ctl.full.checked = true; ctl.full.listeners.change();
+assert.deepStrictEqual(fake.calls[fake.calls.length - 1], { full: true });
+assert(!ctl.width.disabled);
+ctl.full.checked = false; ctl.full.listeners.change();
+assert.deepStrictEqual(fake.calls[fake.calls.length - 1], { full: false });
+ctl.theme.value = "light"; ctl.theme.listeners.change();
+assert.deepStrictEqual(fake.calls[fake.calls.length - 1], { theme: "light" });
+ctl.hl.checked = false; ctl.hl.listeners.change();
+assert.deepStrictEqual(fake.calls[fake.calls.length - 1], { highlight: false });
+
+// 9. Popup on a GitHub Markdown file page: opens the raw file next to it and closes; anywhere else stays a settings popup.
+const gh = "https://github.com/o/r/";
+for (const [url, want] of [
+  [gh + "blob/main/SECURITY.md", gh + "raw/main/SECURITY.md"],
+  [gh + "blob/feat/x/docs/a%20b.markdown", gh + "raw/feat/x/docs/a%20b.markdown"],
+  [gh + "blob/main/blob/a.md", gh + "raw/main/blob/a.md"],
+  [gh + "blob/main/a.md?plain=1#L10", gh + "raw/main/a.md"],
+  [gh + "blob/main/a.mdown", gh + "raw/main/a.mdown"],
+  [gh + "blob/main/a.mkd", gh + "raw/main/a.mkd"],
+]) {
+  await openPopup(url);
+  assert.deepStrictEqual(popup.opened, [{ url: want, index: 4 }], url);
+  assert.strictEqual(popup.closed, 1, url);
+}
+for (const url of [undefined, "about:addons", "file:///o/r/blob/main/a.md", gh, gh + "blob/main/a.go", gh + "blob/main/a.go?x=.md", gh + "blob/main/a.go#.md",
+  gh + "tree/main/a.md", gh + "raw/main/a.md", "https://github.com/blob/main/a.md", "http://github.com/o/r/blob/main/a.md",
+  "https://github.com.example.org/o/r/blob/main/a.md", "https://github.com@example.org/o/r/blob/main/a.md", "https://gist.github.com/o/r/blob/main/a.md"]) {
+  await openPopup(url);
+  assert.deepStrictEqual(popup.opened, [], String(url));
+  assert.strictEqual(popup.closed, 0, String(url));
+}
+
+console.log("[OK] all checks passed");
+})().catch((e) => { console.error(e); process.exit(1); });

@@ -1,0 +1,195 @@
+# Simple MD Viewer
+
+A tiny, security-focused Firefox extension that renders local `.md` files, and
+Markdown files on GitHub, as clean, styled HTML instead of raw text. One button
+in the corner flips between the rendered view and the original file. Two
+permissions (`storage` for saved settings, `activeTab` for the GitHub click),
+access to one website (`raw.githubusercontent.com`), no requests of its own, no
+third-party code — a dependency-free Markdown parser, written from scratch, that
+never touches `innerHTML`.
+
+| Raw (Firefox default) | Rendered by Simple MD Viewer |
+| --- | --- |
+| ![Raw Markdown shown as plain monospace text](docs/raw.png) | ![Same file rendered with a table of contents sidebar, headings, list, highlighted code block, table and blockquote](docs/rendered.png) |
+
+Screenshots of `docs/demo.md` rendered by the real `content/` scripts
+(regenerate with `make screenshots`).
+
+## Features
+
+- Auto-renders local Markdown files on open.
+- On a GitHub file page (`github.com/<owner>/<repo>/blob/.../file.md`), click
+  the toolbar button to open that file rendered in a new tab. Raw files on
+  `raw.githubusercontent.com` also render on open.
+- One **Raw** / **Rendered** button, top-right, present in both views.
+- A table of contents on the left for documents with headings. Hidden on
+  narrow screens. Drag its right edge to resize it (8-40rem, default 14rem;
+  or focus the edge and use the arrow keys); the width is saved.
+- Anywhere else, the toolbar button opens a popup with the theme, the reading
+  width (30-200rem; default 46rem), a Full width switch and a Syntax
+  highlighting switch.
+  Settings are saved and apply live to every open Markdown tab.
+- Syntax highlighting for bash/sh, YAML (Kubernetes, Helm, Ansible),
+  Terraform/HCL, JSON, Go, Python and Dockerfile fenced code; switch it off
+  in the popup.
+- GitHub-ish typography, code blocks, tables; Auto (follows the OS), Light or
+  Dark theme.
+
+## Security
+
+This is the point of the project.
+
+- **Two permissions: `storage` and `activeTab`.** `storage` only remembers the
+  popup settings (two widths, the Full width switch, a theme name and a
+  highlight switch).
+  `activeTab` only lets the popup read the address of the tab you clicked it
+  on, to recognise a GitHub Markdown file. No background script, no extension
+  messaging; the popup writes to storage and pages read from it. Settings
+  are clamped numbers applied only to two CSS variables, and the theme and
+  highlight switch are allowlisted attributes on `<html>`.
+- **Highlighting stays inert and bounded.** A from-scratch, linear tokenizer
+  (content/highlight.js) emits spans via `textContent` only; at most 20000
+  highlighted spans per document, beyond that code blocks stay plain text.
+- **One website: `raw.githubusercontent.com`.** It serves files as plain text
+  with scripts blocked. `github.com` pages themselves are never read or
+  changed; only the address of the tab you click on is used.
+- **Narrow scope.** Runs only on local `file://` documents and
+  `raw.githubusercontent.com` files ending in `.md`, `.markdown`, `.mdown` or
+  `.mkd`, and only when the page is Firefox's plain-text viewer (`text/plain`
+  or `text/markdown`, a single `<pre>`). Anything else is left untouched.
+- **HTML is inert.** The DOM is built exclusively with `createElement()` and
+  `textContent`. Any HTML in your document renders as literal text, never
+  markup. `test/check.js` fails if an HTML sink (`innerHTML`, `outerHTML`,
+  `insertAdjacentHTML`, `document.write`, `DOMParser`, `eval`, ...) appears.
+- **No requests from rendering.** No `fetch`, no `XMLHttpRequest`, no `<img>`.
+  Images render as `[image: alt]` text, and DNS prefetching is switched off on
+  the rendered page, so Firefox does not look up the hosts of your links
+  either: rendering a file triggers no requests. The GitHub click opens the
+  file's own raw address in a normal tab.
+- **Link allowlist.** Only `#fragment`, relative, `http(s):` and `mailto:`
+  links become anchors (`rel="noopener noreferrer nofollow"`). `javascript:`,
+  `data:`, `file:`, `vbscript:`, protocol-relative `//`, `/` or `\` paths and
+  Windows drive-letter paths (`c|/...`) render as plain text. A relative link
+  can still point at another local file (`../notes.md`); nothing is opened
+  unless you click it.
+- **Raw is the original.** The raw view re-attaches Firefox's original `<pre>`
+  node; the text is never rewritten.
+- **Bounded cost.** The parser is linear with fixed scan windows and a step
+  budget per character; input that exhausts it (crafted to stall the parser)
+  is left raw, as are files over 2 MB (characters). `test/check.js` times
+  known adversarial inputs.
+
+## Install
+
+**Temporary (any Firefox, resets on browser restart):**
+
+1. Open `about:debugging#/runtime/this-firefox`.
+2. Click **Load Temporary Add-on…** and pick `manifest.json`.
+
+**Then allow local files (once per install; not needed for GitHub files):**
+Firefox blocks every extension from `file://` pages until you opt in
+(`extensions.webextensions.fileSchemeAccess.requireOptIn`). Open
+`about:addons` → **Simple MD Viewer** → **Permissions** and turn on
+**Access local files on your computer**, then reload the Markdown tab. Until
+then the page stays raw and the extensions menu shows "Can't read and change
+data on this site".
+
+**Permanent:** Firefox release builds only install signed add-ons.
+
+1. Create API credentials at
+   <https://addons.mozilla.org/developers/addon/api/key/> and export them as
+   `WEB_EXT_API_KEY` and `WEB_EXT_API_SECRET`.
+2. Check out the release to install (`git checkout vX.Y.Z`) and run
+   `make sign`. It refuses anything but a clean release tag, because
+   addons.mozilla.org accepts each version only once. It uploads as
+   **unlisted** (never public) and writes the signed `.xpi` to `dist/`.
+   `make sign CHANNEL=listed` submits a new version of the public listing
+   instead.
+3. In `about:addons`, open the gear menu, choose **Install Add-on From File…**
+   and pick the signed `.xpi` from `dist/`.
+4. Allow local files as described above.
+
+Firefox Developer Edition, Nightly or ESR can instead install the unsigned
+`.xpi` from the GitHub release, or from `make build`
+(`dist/simple-md-viewer-<version>.xpi`), after setting
+`xpinstall.signatures.required` to `false` in `about:config`.
+
+Run `make` to list all targets.
+
+## Versions
+
+The git tag is the version: `make build` on a `vX.Y.Z` tag stamps `X.Y.Z` into
+the packaged manifest. `manifest.json` in the repo always says `0.0.0`, so an
+add-on showing 0.0.0 in `about:addons` is a development build. Release notes
+are on the GitHub releases page; see [RELEASING.md](RELEASING.md) for the steps.
+
+## Usage
+
+1. Open a local Markdown file (`file:///path/to/notes.md`).
+2. It renders automatically. Click **Raw** to see the original file, then
+   **Rendered** to go back. When the file has headings, a table of contents
+   appears on the left; drag its right edge to resize it. Click the
+   Simple MD Viewer toolbar button to open the popup and set the theme, reading width or Full
+   width; open Markdown tabs reflow live and the settings are remembered.
+
+For a file on GitHub, open its page and click the Simple MD Viewer toolbar
+button: the rendered file opens in a new tab. In private repos you need to be signed in to
+GitHub, and relative links from the rendered file may not open. If the new tab
+stays raw, check that `raw.githubusercontent.com` is allowed under
+`about:addons` → **Simple MD Viewer** → **Permissions**.
+
+(If you reload the add-on in `about:debugging`, reload already-open tabs too.)
+
+## Test
+
+```sh
+make test        # or: node test/check.js && node test/release.js
+make lint        # Mozilla's add-on linter; downloads web-ext
+```
+
+Checks the link allowlist, image placeholders, the no-HTML-sink and
+permission and site-access invariants, the render/raw toggle and the popup
+against a minimal fake DOM, then the release scripts and the packaged version.
+
+## Supported Markdown
+
+- Headings (`#` … `######`, setext), paragraphs, thematic breaks (`---`)
+- Bold, italic, bold+italic, strikethrough (`~~text~~`)
+- Inline code, fenced (```` ``` ```` / `~~~`) and indented code blocks
+  (fenced blocks are highlighted for the languages listed above)
+- Blockquotes, ordered and unordered lists (nestable)
+- Tables (GFM pipe syntax, with alignment)
+- Links `[text](url)`, autolinks, images (as `[image: alt]` text)
+- Hard line breaks (two trailing spaces or backslash)
+
+## Not supported (by design)
+
+- Raw HTML passthrough — HTML tags stay visible as text.
+- Images — nothing is ever loaded from disk or network.
+- Task lists, footnotes, reference links, export.
+
+## Files
+
+```
+simple-md-viewer/
+├── manifest.json        MV3 manifest: content script + toolbar popup, permissions, matched pages
+├── content/
+│   ├── parser.js        Markdown parser; DOM via createElement/textContent only
+│   ├── highlight.js     Code tokenizer for fenced blocks; spans via textContent only
+│   ├── content.js       Swaps in the rendered tree; Raw/Rendered toggle, ToC
+│   └── style.css        Light/dark styling, scoped to pages it transformed
+├── popup/
+│   └── popup.html / popup.js  Toolbar popup: saved settings, GitHub file click
+├── icons/               Add-on icons (48, 96)
+├── docs/                README screenshots, demo.md and the script that takes them
+├── Makefile             make build / lint / sign / test / release / screenshots
+├── .github/             CI and release workflows and their scripts
+└── test/
+    ├── check.js         Zero-dependency regression check (node)
+    ├── release.js       Release scripts and packaging check (node, git, make, zip)
+    └── test.md          Fixture: every supported construct, incl. syntax highlighting
+```
+
+## License
+
+MIT, see [LICENSE](LICENSE).

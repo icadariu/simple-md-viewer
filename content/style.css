@@ -1,0 +1,187 @@
+/* Every rule is scoped under body.mdreader-rendered, the extension-created .mdreader-bar and
+   .mdreader-toggle, or html[data-md-reader], which content.js sets only on pages it took over,
+   so it never styles a page it did not transform. No @import, no external fonts/URLs. */
+
+/* Theme: auto follows the OS; the data attribute (allowlisted in content.js) forces light or dark. */
+html[data-md-reader="1"] { color-scheme: light dark; }
+html[data-md-reader-theme="light"] { color-scheme: light; }
+html[data-md-reader-theme="dark"] { color-scheme: dark; }
+
+/* ---- toggle button: present in both views, so styled outside body.mdreader-rendered ---- */
+.mdreader-bar {
+  position: fixed;
+  top: 0.5rem;
+  right: 0.75rem;
+  z-index: 10;
+  display: flex;
+  gap: 0.4rem;
+  align-items: center;
+}
+
+.mdreader-toggle {
+  padding: 0.15rem 0.7rem;
+  font: 600 0.78rem/1.6 sans-serif;
+  color: #ffffff;
+  background: light-dark(#0b3d91, #2f6feb);
+  border: none;
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+.mdreader-toggle:hover { background: light-dark(#1152bd, #4c87f5); }
+
+body.mdreader-rendered {
+  margin: 0;
+  background: light-dark(#ffffff, #0d1117);
+  color: light-dark(#1c1e21, #d6d9dd);
+  font: 16px/1.65 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
+    "Helvetica Neue", Arial, sans-serif;
+
+  /* ---- article ---- */
+  article.md-viewer {
+    max-width: var(--mdreader-width, 46rem);
+    margin: 0 auto;
+    padding: 1.5rem 1.25rem 4rem;
+    overflow-wrap: break-word;
+
+    h1, h2, h3, h4, h5, h6 {
+      margin: 1.6em 0 0.5em;
+      line-height: 1.25;
+      font-weight: 700;
+    }
+
+    p, ul, ol, table, pre, blockquote { margin: 0 0 1rem; }
+  }
+
+  h1 { font-size: 1.9rem; border-bottom: 1px solid light-dark(#e2e5e9, #2a313a); padding-bottom: 0.3em; }
+  h2 { font-size: 1.5rem; border-bottom: 1px solid light-dark(#e2e5e9, #2a313a); padding-bottom: 0.25em; }
+  h3 { font-size: 1.25rem; }
+  h4 { font-size: 1.05rem; }
+  h5 { font-size: 0.95rem; }
+  h6 { font-size: 0.88rem; color: light-dark(#57606a, #8b949e); }
+
+  a { color: light-dark(#0b57d0, #6cb0ff); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+
+  hr {
+    height: 1px;
+    margin: 1.75rem 0;
+    background: light-dark(#d8dce0, #2a313a);
+    border: 0;
+  }
+
+  /* ---- table of contents ---- */
+  &:has(> nav.mdreader-toc) { padding-left: var(--mdreader-toc-width, 14rem); }
+
+  nav.mdreader-toc {
+    position: fixed;
+    top: 0;
+    left: 0;
+    bottom: 0;
+    box-sizing: border-box;
+    width: var(--mdreader-toc-width, 14rem);
+    overflow-y: auto;
+    padding: 1rem 0.75rem;
+    font-size: 0.85rem;
+    line-height: 1.4;
+    background: light-dark(#f6f8fa, #161b22);
+    border-right: 1px solid light-dark(#e2e5e9, #2a313a);
+
+    a {
+      display: block;
+      padding: 0.2rem 0;
+      color: light-dark(#1c1e21, #d6d9dd);
+      overflow-wrap: break-word;
+    }
+
+    a.mdreader-toc-l1 { font-weight: 600; }
+    a.mdreader-toc-l2 { padding-left: 0.75rem; }
+    a.mdreader-toc-l3 { padding-left: 1.5rem; }
+    a.mdreader-toc-l4 { padding-left: 2.25rem; }
+    a.mdreader-toc-l5 { padding-left: 3rem; }
+    a.mdreader-toc-l6 { padding-left: 3.75rem; }
+  }
+
+  .mdreader-splitter {
+    position: fixed;
+    top: 0;
+    bottom: 0;
+    left: calc(var(--mdreader-toc-width, 14rem) - 3px);
+    z-index: 5;
+    width: 6px;
+    cursor: col-resize;
+    touch-action: none;
+  }
+
+  .mdreader-splitter:hover,
+  .mdreader-splitter:focus-visible {
+    background: light-dark(#0b57d0, #6cb0ff);
+    outline: none;
+  }
+
+  @media (max-width: 48rem) {
+    nav.mdreader-toc, .mdreader-splitter { display: none; }
+    &:has(> nav.mdreader-toc) { padding-left: 0; }
+  }
+
+  /* ---- code ---- */
+  code {
+    padding: 0.15em 0.35em;
+    font: 0.87em ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+    background: light-dark(#f2f4f6, #1c2129);
+    border-radius: 4px;
+  }
+
+  pre {
+    padding: 0.9rem 1rem;
+    overflow-x: auto;
+    background: light-dark(#f6f8fa, #161b22);
+    border: 1px solid light-dark(#e2e5e9, #2a313a);
+    border-radius: 6px;
+  }
+
+  pre code {
+    padding: 0;
+    background: none;
+    border-radius: 0;
+  }
+
+  /* ---- syntax tokens (spans emitted by highlight.js) ---- */
+  .md-tok-com { color: light-dark(#6e7781, #8b949e); font-style: italic; }
+  .md-tok-str { color: light-dark(#0a3069, #a5d6ff); }
+  .md-tok-num { color: light-dark(#0550ae, #79c0ff); }
+  .md-tok-kw { color: light-dark(#cf222e, #ff7b72); }
+  .md-tok-key { color: light-dark(#116329, #7ee787); }
+  .md-tok-var { color: light-dark(#953800, #ffa657); }
+  /* highlight switch: toggles live without re-rendering */
+  html[data-md-reader-hl="off"] & [class^="md-tok-"] { color: inherit; font-style: inherit; }
+
+  /* ---- blockquote ---- */
+  blockquote {
+    padding: 0.1rem 1rem;
+    color: light-dark(#57606a, #9aa4af);
+    border-left: 4px solid light-dark(#d0d7de, #3a434e);
+  }
+
+  /* ---- lists ---- */
+  ul, ol { padding-left: 1.6em; }
+  li { margin: 0.2em 0; }
+  li > ul, li > ol { margin: 0.25em 0; }
+  li > p:first-child { margin-bottom: 0.35rem; }
+
+  /* ---- tables ---- */
+  table { border-collapse: collapse; display: block; overflow-x: auto; }
+
+  th, td {
+    padding: 0.35rem 0.75rem;
+    border: 1px solid light-dark(#d0d7de, #2a313a);
+  }
+
+  th { background: light-dark(#f2f4f6, #1c2129); font-weight: 700; }
+  .md-al-left { text-align: left; }
+  .md-al-center { text-align: center; }
+  .md-al-right { text-align: right; }
+
+  /* ---- image placeholder (never a real request) ---- */
+  .md-img { color: light-dark(#6e7781, #8b949e); font-style: italic; }
+}
