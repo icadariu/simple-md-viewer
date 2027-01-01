@@ -85,7 +85,7 @@ This is the point of the project.
 
 ## Install
 
-Needs Firefox 140 or later on desktop.
+Needs Firefox 142 or later on desktop.
 
 **Temporary (resets on browser restart):**
 
