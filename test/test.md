@@ -76,6 +76,10 @@ const dangerous = "<script>alert(1)</script>";
 tilde fence, no info string
 ~~~
 
+```yaml title="values.yaml" {1,3}
+replicas: 3 # only the first word of the info string is used: yaml
+```
+
 Indented code block:
 
     function indented() {

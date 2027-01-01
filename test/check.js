@@ -71,13 +71,18 @@ fast("emphasis over unmatched backticks", "*a ".repeat(500) + "`".repeat(1000) +
 // Regex backtracking is not charged to the step budget: these lines made FENCE_RE and ITEM_RE quadratic.
 fast("fence tildes + backtick", "~".repeat(100000) + "`");
 fast("fence info after spaces", "```" + " ".repeat(100000) + "x y");
+fast("fence long info + backtick", "```" + "x ".repeat(100000) + "`");
+fast("fence info spaces + U+2028", "~~~" + " ".repeat(100000) + "\u2028x");
 fast("list item + U+2028", "-" + " ".repeat(100000) + "\u2028x");
 for (const [md, tag, cls] of [["~~~\na\n~~~", "PRE", ""], ["````  js  \na\n````", "PRE", "language-js"], ["~~~ a~b\nx\n~~~", "PRE", "language-a~b"],
-  ["~~~~~\na\n~~~~~", "PRE", ""], ["```a`b", "P"], ["``` a b", "P"], ["- a\u2028b", "UL"]]) {
+  ["~~~~~\na\n~~~~~", "PRE", ""], ["```a`b", "P"], ["``` a b`", "P"], ["- a\u2028b", "UL"],
+  // The first word of the info string is the language, the rest is ignored; only a backtick fence refuses backticks in it.
+  ['```yaml title="x"\na\n```', "PRE", "language-yaml"], ["``` js\t{1,3} \na\n```", "PRE", "language-js"], ["~~~ sh `x`\na\n~~~", "PRE", "language-sh"]]) {
   const n = parser.parse(md).childNodes[0];
   assert.strictEqual(n.tagName, tag, JSON.stringify(md));
   if (tag === "PRE") assert.strictEqual(n.childNodes[0].className, cls, JSON.stringify(md));
 }
+assert.deepStrictEqual(parser.parse('```yaml title="x"\na: 1\n```\n\nafter').childNodes.map((n) => n.tagName + ":" + text(n)), ["PRE:a: 1", "P:after"]);
 const docs = read("test/test.md") + "\n\n" + read("README.md") + "\n\n" + read("docs/demo.md") + "\n\n";
 assert.doesNotThrow(() => parser.parse(docs.repeat(Math.floor(2000000 / docs.length))));
 assert.strictEqual(text(parser.parse("# Title ##")), "Title");
