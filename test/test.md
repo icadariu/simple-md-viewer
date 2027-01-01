@@ -49,6 +49,9 @@ Escapes (must show backslash content literally): \*not italic\*, \`not code\`,
 <script>alert('xss')</script>
 <b>this is not bold</b> & <img src="x" onerror="alert(1)">
 
+<!-- must not show -->
+Comments are hidden<!-- must not show -->, except in code: `<!-- shown -->`.
+
 ## Lists
 
 - Item one

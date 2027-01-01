@@ -51,6 +51,31 @@ for (const [md, href] of [["www.x.io", "https://www.x.io"], ["WWW.X.io", "https:
 assert.strictEqual(text(parser.parse("![logo](x.png)")), "[image: logo]");
 assert.strictEqual(text(parser.parse("![](a/b.png)")), "[image: b.png]");
 
+// 2a. HTML comments are not shown, except in code; an unclosed one stays visible, so it cannot hide the rest.
+const shape = (n) => n.data !== undefined ? n.data : n.tagName + "(" + n._t + n.childNodes.map(shape).join("") + ")";
+for (const [md, want] of [
+  ["<!--ts-->\n- a\n- b\n<!--te-->\n\nc", "UL(LI(a)LI(b))P(c)"],
+  ["a\n<!-- x -->\nb", "P(a)P(b)"],
+  ["<!-- x\n\n# y\n```\n-->\nb", "P(b)"],
+  ["<!-- x --> b", "P(b)"],
+  ["<!-- x --><!-- y -->", ""],
+  ["a <!-- x --> b", "P(a  b)"],
+  ["a <!-- x\ny\nz --> b", "P(a   b)"],
+  ["a <!-- x  \ny --> b", "P(a   b)"],
+  ["## T <!-- omit in toc -->", "H2(T )"],
+  ["- a <!-- x -->\n- <!-- y --> b", "UL(LI(a )LI( b))"],
+  ["- a\n  <!-- x -->\n  b", "UL(LI(P(a)P(b)))"],
+  ["> <!-- x\n> y -->\n> b", "BLOCKQUOTE(P(b))"],
+  ["| a |\n|---|\n| b<!-- x --> |", "TABLE(THEAD(TR(TH(a)))TBODY(TR(TD(b))))"],
+  ["a <!--> b <!---> c", "P(a  b  c)"],
+  ["```\n<!-- x -->\n```", "PRE(CODE(<!-- x -->))"],
+  ["    <!-- x -->", "PRE(CODE(<!-- x -->))"],
+  ["`<!-- x -->` \\<!-- y -->", "P(CODE(<!-- x -->) <!-- y -->)"],
+  ["<!-- x\n\n# b", "P(<!-- x)H1(b)"],
+  ["a <!-- x\nb\n\nc -->", "P(a <!-- x b)P(c -->)"],
+  ["<b>a</b> <!DOCTYPE x> -->", "P(<b>a</b> <!DOCTYPE x> -->)"],
+]) assert.strictEqual(parser.parse(md).childNodes.map(shape).join(""), want, JSON.stringify(md));
+
 // 2b. Bounded cost: adversarial input either renders or throws (content.js falls back to
 // raw) quickly; before the fix these took seconds to hours. Real documents never throw.
 const fast = (name, s) => {
@@ -63,6 +88,10 @@ fast("ATX heading spaces", "# a" + " ".repeat(60000) + "b");
 fast("trailing-space regex", "a" + " ".repeat(200000) + "b  ");
 fast("url trailing punct", ("http://" + ")".repeat(2000) + "a ").repeat(1000));
 fast("tildes", "a" + "~".repeat(1000000));
+fast("unclosed comments", "a <!-- ".repeat(100000));
+fast("unclosed comment lines", "<!--\n".repeat(100000));
+fast("unclosed comments, paragraph lines", "a <!-- b\n".repeat(50000));
+fast("comments", "<!-- a -->\n".repeat(50000) + "a <!-- b\n--> c\n".repeat(30000));
 fast("brackets", "[".repeat(1000000));
 fast("image brackets", "![".repeat(500000));
 fast("nested list staircase", Array.from({ length: 2000 }, (_, k) => " ".repeat(k) + "- x").join("\n"));
