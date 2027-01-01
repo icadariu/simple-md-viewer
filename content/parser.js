@@ -430,6 +430,8 @@ var MDParser = (function () {
       }
       list.appendChild(li);
     }
+    var start = parseInt(first[2], 10); // digits only (ITEM_RE, at most 9); NaN for a bullet
+    if (ordered && start !== 1) list.setAttribute("start", String(start));
     out.appendChild(list); return j;
   }
   function parseBlocks(lines, out) {

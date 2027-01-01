@@ -80,6 +80,15 @@ for (const [md, want] of [
   ["<b>a</b> <!DOCTYPE x> -->", "P(<b>a</b> <!DOCTYPE x> -->)"],
 ]) assert.strictEqual(parser.parse(md).childNodes.map(shape).join(""), want, JSON.stringify(md));
 
+// 2a2. An ordered list keeps its first number; 1 is the default and needs no attribute.
+for (const [md, want] of [["3. a\n4. b", "3"], ["1. a\n2. b", undefined], ["01. a", undefined], ["0. a", "0"], ["007) a", "7"],
+  ["999999999. a", "999999999"], ["- a", undefined]]) {
+  const list = parser.parse(md).childNodes[0];
+  assert.strictEqual(list.tagName, md[0] === "-" ? "UL" : "OL", md);
+  assert.strictEqual(list.attrs.start, want, md);
+}
+assert.deepStrictEqual(parser.parse("1. a\n\n```\nx\n```\n\n2. b").childNodes.map((n) => n.tagName + (n.attrs.start || "")), ["OL", "PRE", "OL2"]);
+
 // 2b. Bounded cost: adversarial input either renders or throws (content.js falls back to
 // raw) quickly; before the fix these took seconds to hours. Real documents never throw.
 const fast = (name, s) => {
