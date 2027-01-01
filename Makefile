@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: help test build lint screenshots _package
+.PHONY: help test test-firefox build lint screenshots _package
 
 # A release tag on HEAD is the version. Anything else is a dev build and keeps
 # the 0.0.0 placeholder of manifest.json.
@@ -18,6 +18,9 @@ help: ## Show this help
 test: ## Run security/behavior and release tooling checks
 	node test/check.js
 	node test/release.js
+
+test-firefox: ## Run the packaged extension in a headless Firefox (needs firefox)
+	node test/firefox.js
 
 build: test _package ## Package the extension as dist/simple-md-viewer-<version>.xpi (unsigned)
 	@unzip -l $(XPI)
