@@ -159,8 +159,7 @@ against a minimal fake DOM, then the release scripts and the packaged version.
 - Headings (`#` … `######`, setext), paragraphs, thematic breaks (`---`)
 - Bold, italic, bold+italic, strikethrough (`~~text~~`)
 - Inline code, fenced (```` ``` ```` / `~~~`) and indented code blocks
-  (fenced blocks are highlighted for the languages listed above; indent with
-  spaces, a tab-indented block renders as a paragraph)
+  (fenced blocks are highlighted for the languages listed above)
 - Blockquotes, ordered and unordered lists (nestable)
 - Task lists (`- [ ]`, `- [x]`) as read-only checkboxes
 - Tables (GFM pipe syntax, with alignment)

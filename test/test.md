@@ -82,6 +82,20 @@ Comments are hidden<!-- must not show -->, except in code: `<!-- shown -->`.
    2. Nested ordered two
 3. Third with **bold**
 
+- Indented with tabs
+	- Nested with one tab
+		- Nested with two tabs
+
+	A second paragraph of the first item.
+
+	```sh
+	make	# the tab before this comment stays
+	```
+
+Text between the list and the code.
+
+	A tab-indented code block.
+
 ## Code
 
 ```js

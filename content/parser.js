@@ -39,6 +39,7 @@ var MDParser = (function () {
       AUTOLINK_RE = /^(https?:\/\/[^\s<]+|www\.[^\s<]+)/i,
       AUTOLINK_ANGLE_RE = /^<((?:https?:\/\/|mailto:)[^\s<>]+)>/i,
       COMMENT_RE = /^ {0,3}<!--/,
+      LEAD_TAB_RE = /^[^\S\t]*\t/, // a tab somewhere in the indentation
       TRAIL_PUNCT = "),.;:!?'\"`]";
   // Invariant 5: hard bounds on inline scanning (chars) so pathological repetition
   // (20k backticks / brackets / stars) stays linear instead of quadratic.
@@ -334,9 +335,33 @@ var MDParser = (function () {
     var frag = document.createDocumentFragment();
     inlineInto(frag, text); return frag;
   }
-  function isBlockStart(line) {
+  // Indentation is counted in columns: a tab moves to the next multiple of 4. col is the column
+  // the line starts at, which is not 0 inside a list item or a quote.
+  function indentOf(line, col) { // -1 for a blank line
+    var n = line.search(/\S/), w = col;
+    if (line.indexOf("\t") === -1) return n;
+    for (var k = 0; k < n; k++) w += line.charAt(k) === "\t" ? 4 - w % 4 : 1;
+    return n === -1 ? -1 : w - col;
+  }
+  function dedent(line, n, col) { // drop up to n columns of indentation; a tab cut in half leaves spaces
+    var w = col, k = 0, ind = line.search(/\S/);
+    if (line.indexOf("\t") === -1) return line.slice(Math.min(n, ind === -1 ? line.length : ind));
+    while (w < col + n && /\s/.test(line.charAt(k))) w += line.charAt(k++) === "\t" ? 4 - w % 4 : 1;
+    return " ".repeat(Math.max(0, w - col - n)) + line.slice(k);
+  }
+  function untab(line, col) { // tabs in the indentation become spaces, the rest stays as it is
+    return line.indexOf("\t") !== -1 && LEAD_TAB_RE.test(line) && line.trim() ? " ".repeat(indentOf(line, col)) + line.slice(line.search(/\S/)) : line;
+  }
+  function itemOf(line, col) { // ITEM_RE match with the tabs around the marker as spaces, so lengths are columns
+    if (line.indexOf("\t") === -1) return ITEM_RE.exec(line);
+    line = untab(line, col);
+    var m = /^ *(?:[-*+]|\d{1,9}[.)])(?= *\t)/.exec(line);
+    return ITEM_RE.exec(m ? m[0] + untab(line.slice(m[0].length), col + m[0].length) : line);
+  }
+  function isBlockStart(line, col) {
+    line = untab(line, col);
     return line.trim() === "" || FENCE_RE.test(line) || ATX_RE.test(line) ||
-      HR_RE.test(line) || QUOTE_RE.test(line) || ITEM_RE.test(line) || COMMENT_RE.test(line);
+      HR_RE.test(line) || QUOTE_RE.test(line) || COMMENT_RE.test(line) || (indentOf(line, col) < 4 && itemOf(line, col) !== null);
   }
   function splitRow(line) { // pipe-table row -> trimmed cells, honoring \|
     var s = line.trim();
@@ -360,7 +385,7 @@ var MDParser = (function () {
     var l = cell.charAt(0) === ":", r = cell.charAt(cell.length - 1) === ":";
     return l && r ? "center" : l ? "left" : r ? "right" : "";
   }
-  function blockTable(lines, i, out) {
+  function blockTable(lines, i, out, col) {
     var aligns = splitRow(lines[i + 1]).map(alignOf);
     var table = el("table"), thead = el("thead"), htr = el("tr");
     splitRow(lines[i]).forEach(function (cell, k) {
@@ -370,7 +395,7 @@ var MDParser = (function () {
     });
     thead.appendChild(htr); table.appendChild(thead);
     var body = el("tbody"), j = i + 2;
-    while (j < lines.length && lines[j].trim() !== "" && lines[j].indexOf("|") !== -1 && !isBlockStart(lines[j])) {
+    while (j < lines.length && lines[j].trim() !== "" && lines[j].indexOf("|") !== -1 && !isBlockStart(lines[j], col)) {
       // A row emits aligns.length cells whatever its length; cap cells at ~1 per input char.
       spend(STEPS_PER_CHAR * aligns.length);
       var cells = splitRow(lines[j]), tr = el("tr");
@@ -384,40 +409,40 @@ var MDParser = (function () {
     if (body.children.length) table.appendChild(body);
     out.appendChild(table); return j;
   }
-  function blockList(lines, i, out) {
-    var first = ITEM_RE.exec(lines[i]);
+  function blockList(lines, i, out, col) {
+    var first = itemOf(lines[i], col);
     var listIndent = first[1].length, ordered = /\d/.test(first[2]);
     var list = el(ordered ? "ol" : "ul"), j = i;
     while (j < lines.length) {
-      var m = ITEM_RE.exec(lines[j]);
+      var m = itemOf(lines[j], col);
       if (!m || m[1].length !== listIndent || /\d/.test(m[2]) !== ordered) break;
       var prefixLen = m[0].length - m[4].length, itemLines = [m[4]];
       j++;
       while (j < lines.length) { // item continuation: indented, blank, lazy
-        var l = lines[j], blank = l.trim() === "", ind = blank ? -1 : l.search(/\S/);
-        if (ind >= prefixLen) { itemLines.push(l.slice(prefixLen)); j++; continue; }
+        var l = lines[j], blank = l.trim() === "", ind = indentOf(l, col);
+        if (ind >= prefixLen) { itemLines.push(dedent(l, prefixLen, col)); j++; continue; }
         if (blank) {
           var k = j;
           while (k < lines.length && lines[k].trim() === "") k++;
-          if (k < lines.length && lines[k].search(/\S/) >= prefixLen) {
+          if (k < lines.length && indentOf(lines[k], col) >= prefixLen) {
             for (; j < k; j++) itemLines.push("");
             continue;
           }
           break;
         }
-        var sm = ITEM_RE.exec(l);
+        var sm = itemOf(l, col);
         if (sm) {
-          if (sm[1].length > listIndent) { itemLines.push(l.slice(listIndent)); j++; continue; }
+          if (sm[1].length > listIndent) { itemLines.push(sm[0].slice(listIndent)); j++; continue; }
           break;
         }
-        if (isBlockStart(l)) break;
+        if (isBlockStart(l, col)) break;
         itemLines.push(l.trim()); j++; // lazy continuation
       }
       var li = el("li");
       var needsBlocks = itemLines.some(function (x) { return x.trim() === ""; }) ||
         itemLines.slice(1).some(function (x) { return x.trim() !== ""; });
       var q = queue.length, host = li; // queue[q] will be the text of the item's first paragraph
-      if (needsBlocks) { parseBlocks(itemLines, li); host = li.firstElementChild; }
+      if (needsBlocks) { parseBlocks(itemLines, li, col + prefixLen); host = li.firstElementChild; }
       else later(li, itemLines[0]);
       var task = host && /^(LI|P)$/.test(host.tagName) && TASK_RE.exec(queue[q][1]);
       if (task) {
@@ -434,20 +459,22 @@ var MDParser = (function () {
     if (ordered && start !== 1) list.setAttribute("start", String(start));
     out.appendChild(list); return j;
   }
-  function parseBlocks(lines, out) {
+  function parseBlocks(lines, out, col) {
     var i = 0, cost = lines.length;
     for (var c = 0; c < lines.length; c++) cost += lines[c].length;
     spend(cost); // nested lists/quotes re-copy their lines once per level
     var lastClose = lines.length - 1; // no comment opened after this line can end
     while (lastClose >= 0 && lines[lastClose].indexOf("-->") === -1) lastClose--;
     while (i < lines.length) {
-      var line = lines[i], m;
-      if (line.trim() === "") { i++; continue; }
+      if (lines[i].trim() === "") { i++; continue; }
+      var ind = indentOf(lines[i], col), m;
+      if (ind < 4) lines[i] = untab(lines[i], col); // not code: no tab to keep
+      var line = lines[i];
       if (FENCE_RE.test(line)) {
         m = FENCE_RE.exec(line);
         var ch = m[2].charAt(0), buf = [], j = i + 1;
         var closeRe = new RegExp("^ {0,3}\\" + ch + "{" + m[2].length + ",}[ \\t]*$");
-        while (j < lines.length && !closeRe.test(lines[j])) { buf.push(lines[j]); j++; }
+        while (j < lines.length && !closeRe.test(untab(lines[j], col))) { buf.push(dedent(lines[j], m[1].length, col)); j++; }
         if (j < lines.length) j++;
         out.appendChild(codeBlock(buf.join("\n"), m[3])); i = j; continue;
       }
@@ -465,35 +492,35 @@ var MDParser = (function () {
         out.appendChild(h); i++; continue;
       }
       if (QUOTE_RE.test(line)) { // recursive: strip one ">" level, re-parse
-        var inner = [];
+        var inner = [], qcol = col + line.indexOf(">") + 1;
         while (i < lines.length) {
-          var q = lines[i];
-          if (QUOTE_RE.test(q)) { inner.push(q.replace(/^ {0,3}> ?/, "")); i++; continue; }
-          if (q.trim() !== "" && inner.length && !isBlockStart(q)) { inner.push(q); i++; continue; }
+          var q = untab(lines[i], col), at2 = q.indexOf(">") + 1;
+          if (QUOTE_RE.test(q)) { inner.push(dedent(q.slice(at2), 1, col + at2)); i++; continue; }
+          if (q.trim() !== "" && inner.length && !isBlockStart(q, col)) { inner.push(q); i++; continue; }
           break;
         }
         var bq = el("blockquote");
-        parseBlocks(inner, bq); out.appendChild(bq); continue;
+        parseBlocks(inner, bq, qcol + 1); out.appendChild(bq); continue;
       }
-      if (line.indexOf("|") !== -1 && i + 1 < lines.length && isTableSep(lines[i + 1])) { i = blockTable(lines, i, out); continue; }
-      if (line.search(/\S/) >= 4) { // indented code, verbatim
+      if (line.indexOf("|") !== -1 && i + 1 < lines.length && isTableSep(lines[i + 1])) { i = blockTable(lines, i, out, col); continue; }
+      if (ind >= 4) { // indented code, verbatim
         var buf2 = [];
-        while (i < lines.length && (lines[i].trim() === "" || lines[i].search(/\S/) >= 4)) {
-          buf2.push(lines[i].trim() === "" ? "" : lines[i].slice(4)); i++;
+        while (i < lines.length && (lines[i].trim() === "" || indentOf(lines[i], col) >= 4)) {
+          buf2.push(lines[i].trim() === "" ? "" : dedent(lines[i], 4, col)); i++;
         }
         while (buf2.length && buf2[buf2.length - 1] === "") buf2.pop();
         out.appendChild(codeBlock(buf2.join("\n"), "")); continue;
       }
-      if (ITEM_RE.test(line)) { i = blockList(lines, i, out); continue; }
+      if (itemOf(line, col)) { i = blockList(lines, i, out, col); continue; }
       if (define(line)) { i++; continue; }
-      if (i + 1 < lines.length && /^ {0,3}=+ *$/.test(lines[i + 1])) { // setext h1
+      if (i + 1 < lines.length && /^ {0,3}=+ *$/.test(untab(lines[i + 1], col))) { // setext h1
         var h1 = el("h1"); later(h1, line.trim()); out.appendChild(h1); i += 2; continue;
       }
-      if (i + 1 < lines.length && /^ {0,3}-+ *$/.test(lines[i + 1])) { // setext h2
+      if (i + 1 < lines.length && /^ {0,3}-+ *$/.test(untab(lines[i + 1], col))) { // setext h2
         var h2 = el("h2"); later(h2, line.trim()); out.appendChild(h2); i += 2; continue;
       }
       var para = [line.replace(/^[ \t]+/, "")]; i++;
-      while (i < lines.length && !isBlockStart(lines[i])) { para.push(lines[i].replace(/^[ \t]+/, "")); i++; }
+      while (i < lines.length && !isBlockStart(lines[i], col)) { para.push(lines[i].replace(/^[ \t]+/, "")); i++; }
       var p = el("p");
       later(p, para.join("\n")); out.appendChild(p);
     }
@@ -502,7 +529,7 @@ var MDParser = (function () {
     budget(text);
     hlLeft = HL_MAX_SPANS; refs = Object.create(null); refCount = 0; queue = []; inLink = 0;
     var frag = document.createDocumentFragment();
-    parseBlocks(String(text == null ? "" : text).replace(/\r\n?/g, "\n").split("\n"), frag);
+    parseBlocks(String(text == null ? "" : text).replace(/\r\n?/g, "\n").split("\n"), frag, 0);
     for (var k = 0; k < queue.length; k++) inlineInto(queue[k][0], queue[k][1]);
     queue = [];
     return frag;
