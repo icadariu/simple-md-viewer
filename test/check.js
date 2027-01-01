@@ -91,6 +91,78 @@ assert.strictEqual(parser.parse("# a\u2028b").childNodes[0].tagName, "H1"); // U
 assert.strictEqual(parser.parse("a  \nb").childNodes[0].childNodes.map((n) => n.tagName || n.data).join("|"), "a|BR|b");
 assert.strictEqual(parser.parse("see http://x.io/a).").childNodes[0].childNodes[1].attrs.href, "http://x.io/a");
 
+// 2d. Reference links: same allowlist as inline links, definitions are removed, unknown labels stay literal.
+const flat = (n) => n.data !== undefined ? n.data : n.tagName === "#FRAG" || n.tagName === "P" ? n.childNodes.map(flat).join("")
+  : n.tagName === "A" ? "<" + n.attrs.href + "|" + n.childNodes.map(flat).join("") + ">"
+  : n.tagName === "INPUT" ? (n.attrs.checked === undefined ? "{ }" : "{x}") : "(" + n.tagName + ":" + n.childNodes.map(flat).join("") + n._t + ")";
+const D = "\n\n[a]: https://a.io \"t\"\n[B  c]: <./b.md>";
+for (const [md, want] of [
+  ["[t][a] [a][] [a] [A]" + D, "<https://a.io|t> <https://a.io|a> <https://a.io|a> <https://a.io|A>"],
+  ["[*t*][b C]" + D, "<./b.md|(EM:t)>"],
+  ["[t][nope] [nope][] [nope] [ ] [] [t](" + D, "[t][nope] [nope][] [nope] [ ] [] [t]("],
+  ["[a](./i.md) [a](x" + D, "<./i.md|a> <https://a.io|a>(x"], // inline link first, then the reference
+  ["[x][a][nope]" + D, "<https://a.io|x>[nope]"],
+  ["[nope][a]" + D, "<https://a.io|nope>"],
+  ["[a][nope]" + D, "[a][nope]"], // a full reference with an unknown label is not a shortcut
+  ["\\[a] `[a]`" + D, "[a] (CODE:[a])"],
+  ["![logo][a] ![a] [![i][a]][b c]" + D, "(SPAN:[image: logo]) (SPAN:[image: a]) <./b.md|(SPAN:[image: i])>"],
+  ["[a]: ./1\n[a]: ./2\n\n[a]", "<./1|a>"], // first definition wins
+  ["[a]\n[a]: ./1", "[a] [a]: ./1"], // a definition cannot interrupt a paragraph
+  ["> [q]: ./q\n\n[q]", "(BLOCKQUOTE:)<./q|q>"],
+  ["```\n[c]: ./c\n```\n\n[c]", "(PRE:(CODE:[c]: ./c))[c]"],
+  ["[^1]: ./n\n\n[^1]", "[^1]: ./n[^1]"], // footnotes are not references
+  ["[a]: ./x y\n\n[a]", "[a]: ./x y[a]"],
+  ["[j]: javascript:alert(1)\n[d]: data:text/html,x\n[p]: //evil.com\n[f]: file:///etc/passwd\n[w]: c|/x\n\n[j] [t][d] [p][] [f] [w]", "j t p f w"],
+  ["[j]: <javascript:alert(1)>\n\n![j] [j]", "(SPAN:[image: j]) j"],
+  ["[__proto__] [constructor] [t][toString]", "[(STRONG:proto)] [constructor] [t][toString]"],
+  ["[__proto__]: ./p\n[constructor]: ./c\n\n[__proto__] [constructor] [toString]", "<./p|(STRONG:proto)> <./c|constructor> [toString]"],
+  // A link never contains a link: an inner link wins and the outer brackets stay literal, an autolink in a link text is just text.
+  ["[[a]](./u)" + D, "[<https://a.io|a>](./u)"],
+  ["[[x](./y)][a] [[a]][b c]" + D, "[<./y|x>]<https://a.io|a> [<https://a.io|a>]<./b.md|b c>"],
+  ["[*[x](./y)*](./z) [[[x](./1)](./2)](./3)", "[(EM:<./y|x>)](./z) [[<./1|x>](./2)](./3)"],
+  ["[https://x.io](./y) [<https://x.io>](./y) https://x.io", "<./y|https://x.io> <./y|https://x.io> <https://x.io|https://x.io>"],
+  ["[a]: ./1\n[a]: <" + "x".repeat(5000) + ">\n\n[a]", "<./1|a>"], // a later duplicate is dropped even when its url is too long
+  // Labels compare as written, without unescaping (CommonMark example 545), and a blank second label counts as [].
+  ["[t][a!b]\n\n[a\\!b]: ./x", "[t][a!b]"],
+  ["[a][ ]" + D, "<https://a.io|a>"],
+  ["[i] [I] [\u0131]\n\n[\u0131]: ./x", "[i] [I] <./x|\u0131>"],
+  ["[\u1e9e] [\u03c2]\n\n[SS]: ./s\n[\u03a3]: ./g", "<./s|\u1e9e> <./g|\u03c2>"],
+]) assert.strictEqual(flat(parser.parse(md)), want, JSON.stringify(md));
+assert.deepStrictEqual(parser.parse("[a]" + D).childNodes[0].childNodes[0].attrs, { href: "https://a.io", rel: "noopener noreferrer nofollow", target: "_blank" });
+assert.strictEqual(flat(parser.parse("[a]")), "[a]", "definitions do not leak into the next document");
+assert.strictEqual(flat(parser.parse("# [a]\n\n| [a] |\n|-|\n\n- [a]" + D)).split("<https://a.io|a>").length, 4, "headings, cells and items");
+fast("many definitions", Array.from({ length: 100000 }, (_, k) => "[" + k + "]: x").join("\n"));
+fast("many references", "[a]: x\n\n" + "[a]".repeat(50000));
+fast("many references to a long url", "[a]: " + "x".repeat(900) + "\n\n" + "[a]".repeat(100000));
+fast("unclosed reference labels", "[a]: x\n\n" + "[a][".repeat(100000));
+fast("unclosed definition labels", ("[" + "a".repeat(3000) + "\n\n").repeat(300));
+fast("definition url then spaces", "[a]: x" + " ".repeat(200000) + "y");
+fast("definition unclosed title", "[a]: x \"" + "a ".repeat(200000));
+assert.strictEqual(flat(parser.parse("[a]: " + "x".repeat(5000) + "\n\n[a]")).slice(-3), "[a]", "an oversized url is not a definition");
+fast("nested links", ("[".repeat(300) + "x" + "](y)".repeat(170) + " ").repeat(100));
+{
+  const over = flat(parser.parse(Array.from({ length: 10001 }, (_, k) => "[" + k + "]: x").join("\n") + "\n\n[9999]"));
+  assert.strictEqual(over, "[10000]: x<x|9999>", "definitions over the cap stay visible");
+}
+
+// 2e. Task lists: a disabled checkbox, only at the start of an item's first paragraph.
+for (const [md, want] of [
+  ["- [ ] a\n- [x] b\n- [X] c\n- d", "(UL:(LI:{ }a)(LI:{x}b)(LI:{x}c)(LI:d))"],
+  ["1. [x] a", "(OL:(LI:{x}a))"],
+  ["- [ ] a\n\n  b\n  - [x] c", "(UL:(LI:{ }ab(UL:(LI:{x}c))))"],
+  ["- [ ]a\n- [y] b\n- [ ]\n- a [ ] b", "(UL:(LI:[ ]a)(LI:[y] b)(LI:[ ])(LI:a [ ] b))"],
+  ["- \n  [x] a", "(UL:(LI:{x}a))"], // the marker may follow an empty first line
+  ["[ ] a", "[ ] a"],
+  ["- [ ] # a\n\n  b", "(UL:(LI:{ }# ab))"],
+  ["- [x] [a]\n\n[a]: ./1\n[x]: ./2", "(UL:(LI:{x}<./1|a>))"],
+]) assert.strictEqual(flat(parser.parse(md)), want, JSON.stringify(md));
+{
+  const li = parser.parse("- [x] a").childNodes[0].childNodes[0];
+  assert.strictEqual(li.className, "md-task");
+  assert.deepStrictEqual(li.childNodes[0].attrs, { type: "checkbox", disabled: "", checked: "" });
+  assert.deepStrictEqual(Object.keys(li.childNodes[0].listeners), []);
+}
+
 // 2c. Syntax highlighting: exact token sequences, lossless, inert, bounded.
 const toks = (md) => {
   const code = parser.parse(md).childNodes[0].childNodes[0]; // PRE > CODE

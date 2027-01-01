@@ -66,7 +66,7 @@ This is the point of the project.
   the rendered page, so Firefox does not look up the hosts of your links
   either: rendering a file triggers no requests. The GitHub click opens the
   file's own raw address in a normal tab.
-- **Link allowlist.** Only `#fragment`, relative, `http(s):` and `mailto:`
+- **Link allowlist.** Applies to inline and reference links alike. Only `#fragment`, relative, `http(s):` and `mailto:`
   links become anchors (`rel="noopener noreferrer nofollow"`). `javascript:`,
   `data:`, `file:`, `vbscript:`, protocol-relative `//`, `/` or `\` paths and
   Windows drive-letter paths (`c|/...`) render as plain text. A relative link
@@ -174,8 +174,13 @@ against a minimal fake DOM, then the release scripts and the packaged version.
   (fenced blocks are highlighted for the languages listed above; indent with
   spaces, a tab-indented block renders as a paragraph)
 - Blockquotes, ordered and unordered lists (nestable)
+- Task lists (`- [ ]`, `- [x]`) as read-only checkboxes
 - Tables (GFM pipe syntax, with alignment)
 - Links `[text](url)`, autolinks, images (as `[image: alt]` text)
+- Reference links `[text][label]`, `[label][]`, `[label]`, and the same forms
+  for images (`![alt][label]`). A label, and a `[label]: url "title"`
+  definition, must fit on one line; titles are ignored. Past 10000
+  definitions, or with a URL over 1000 characters, a definition shows as text
 - Hard line breaks (two trailing spaces or backslash)
 
 ## Not supported
@@ -189,9 +194,7 @@ Not yet:
 
 - Images — they show as `[image: alt]` text; nothing is loaded from disk or
   network ([#5](https://github.com/icadariu/simple-md-viewer/issues/5)).
-- Reference links and task lists
-  ([#2](https://github.com/icadariu/simple-md-viewer/issues/2)), footnotes
-  ([#3](https://github.com/icadariu/simple-md-viewer/issues/3)).
+- Footnotes ([#3](https://github.com/icadariu/simple-md-viewer/issues/3)).
 
 ## Files
 

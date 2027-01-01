@@ -168,6 +168,9 @@ body.mdreader-rendered {
   li { margin: 0.2em 0; }
   li > ul, li > ol { margin: 0.25em 0; }
   li > p:first-child { margin-bottom: 0.35rem; }
+  ul > li.md-task { list-style: none; }
+  .md-task > input, .md-task > p > input { margin: 0 0.4em 0 0; vertical-align: -0.1em; }
+  ul > .md-task > input, ul > .md-task > p > input { margin-left: -1.4em; }
 
   /* ---- tables ---- */
   table { border-collapse: collapse; display: block; overflow-x: auto; }
