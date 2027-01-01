@@ -157,6 +157,15 @@ Indented code block:
 | a | b | c | d |
 | longer cell here | ✨ | 12345 | `code` |
 
+## Footnotes
+
+A first footnote[^one], a second[^two], and the first again[^one]. Undefined stays text: [^nope].
+
+[^one]: The first note, with **bold** and a [link](https://example.com).
+[^two]: The second note.
+
+    Its second paragraph, with `code`.
+
 ## Horizontal rules
 
 ---

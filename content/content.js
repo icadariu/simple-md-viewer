@@ -96,10 +96,10 @@
   function slugify(text) {
     return text.toLowerCase().replace(/[^\p{L}\p{M}\p{N}\p{Pc}\- ]|\ufe0f/gu, "").replace(/ /g, "-");
   }
-  function headingText(n) { // without our "[image: alt]" placeholders, which GitHub's slug does not have
-    if (n.className === "md-img") return "";
+  function textWithout(n, skip) { // the text of n without the elements whose class matches skip
+    if (skip.test(n.className || "")) return "";
     if (!n.childNodes || !n.childNodes.length) return n.textContent || n.data || "";
-    return Array.prototype.map.call(n.childNodes, headingText).join("");
+    return Array.prototype.map.call(n.childNodes, function (c) { return textWithout(c, skip); }).join("");
   }
   function addSlug(slugs, slug, id) { // repeated headings get -1, -2, ... like on GitHub
     var s = slug;
@@ -109,7 +109,7 @@
   function linkHeadings(frag, slugs) {
     Array.prototype.forEach.call(frag.querySelectorAll("a"), function (a) {
       var href = a.getAttribute("href") || "", slug;
-      if (href.charAt(0) !== "#") return;
+      if (href.charAt(0) !== "#" || a.className === "md-fn") return; // a footnote link already has its target
       try { slug = slugify(decodeURIComponent(href.slice(1))); } catch (e) { return; } // malformed %
       if (slug && slug in slugs) a.setAttribute("href", "#" + slugs[slug].id);
     });
@@ -127,10 +127,10 @@
           if (!/^H[1-6]$/.test(h.tagName) || !h.textContent.trim()) return; // bare "#" would be an unlabeled link
           var a = document.createElement("a");
           h.id = "mdreader-h" + n;
-          addSlug(slugs, slugify(headingText(h)), h.id);
+          addSlug(slugs, slugify(textWithout(h, /^md-(img|fn)$/)), h.id); // GitHub's slug has neither images nor footnote numbers
           a.setAttribute("href", "#mdreader-h" + n++);
           a.className = "mdreader-toc-l" + h.tagName.charAt(1);
-          a.textContent = h.textContent;
+          a.textContent = textWithout(h, /^md-fn$/);
           nav.appendChild(a);
         });
         linkHeadings(frag, slugs);

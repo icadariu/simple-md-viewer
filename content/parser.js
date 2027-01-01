@@ -20,6 +20,8 @@
  *    plain text.
  * 7. Reference links use the same safeUrl/makeAnchor path as inline links. Definitions live
  *    in a prototype-less object, are capped (MAX_REFS), and each use is charged its URL length.
+ *    Footnotes are stored the same way (MAX_NOTES); their ids are counters, never the label,
+ *    and each note is rendered once, so notes that refer to each other cannot multiply.
  * 8. Task list checkboxes are always disabled and have no listeners.
  * 9. The label of an alert ("> [!NOTE]") only selects a fixed class and title from ALERTS.
  */
@@ -40,6 +42,8 @@ var MDParser = (function () {
       ESC_RE = /^\\([\\`*_{}\[\]()#+\-.!~|<>%$])/,
       AUTOLINK_RE = /^(https?:\/\/[^\s<]+|www\.[^\s<]+)/i,
       AUTOLINK_ANGLE_RE = /^<((?:https?:\/\/|mailto:)[^\s<>]+)>/i,
+      NOTE_RE = /^ {0,3}\[\^([^\s\[\]]{1,200})\]:[ \t]*(.*)$/s,
+      NOTE_REF_RE = /^\[\^([^\s\[\]]{1,200})\]/,
       COMMENT_RE = /^ {0,3}<!--/,
       LEAD_TAB_RE = /^[^\S\t]*\t/, // a tab somewhere in the indentation
       TRAIL_PUNCT = "),.;:!?'\"`]";
@@ -58,6 +62,36 @@ var MDParser = (function () {
   // Inline text waits in a queue until all blocks are parsed: a definition may follow its use.
   var MAX_REFS = 10000, refs = Object.create(null), refCount = 0, queue = [];
   function later(node, text) { queue.push([node, text]); }
+  // Footnotes by label: {li, queue, uses, n}; n is the position in noteList, set by the first reference.
+  var MAX_NOTES = 10000, notes = Object.create(null), noteCount = 0, noteList = [];
+  function resetNotes() { notes = Object.create(null); noteCount = 0; noteList = []; }
+  function noteId(note, use) { return "mdreader-fnref" + note.n + (use ? "-" + use : ""); }
+  function noteRef(note) { // the superscript number
+    if (!note.uses) { note.n = noteList.length; noteList.push(note); }
+    var sup = el("sup"), a = makeAnchor("#mdreader-fn" + note.n, txt(String(note.n + 1)));
+    sup.className = a.className = "md-fn"; // content.js leaves these out of slugs and the contents
+    a.id = noteId(note, note.uses++);
+    sup.appendChild(a); return sup;
+  }
+  function noteSection(out) { // the list grows while notes that refer to other notes are rendered
+    if (!noteList.length) return;
+    var section = el("section"), ol = el("ol");
+    section.className = "md-footnotes"; section.setAttribute("aria-label", "Footnotes");
+    for (var k = 0; k < noteList.length; k++) {
+      noteList[k].li.id = "mdreader-fn" + k;
+      inlineQueue(noteList[k].queue); ol.appendChild(noteList[k].li);
+    }
+    noteList.forEach(function (note) { // all uses are known now
+      var last = note.li.children[note.li.children.length - 1], host = last && last.tagName === "P" ? last : note.li;
+      for (var u = 0; u < note.uses; u++) {
+        var back = makeAnchor("#" + noteId(note, u), txt("\u2191" + (u ? u + 1 : "")));
+        back.className = "md-fn"; back.setAttribute("aria-label", "Back to reference " + (note.n + 1) + (u ? "-" + (u + 1) : ""));
+        host.appendChild(txt(" ")); host.appendChild(back);
+      }
+    });
+    section.appendChild(ol); out.appendChild(section);
+  }
+  function inlineQueue(q) { for (var k = 0; k < q.length; k++) inlineInto(q[k][0], q[k][1]); }
   // A link text holds no second link: inLink > 0 makes autolinks plain text, and anchors
   // (a running count) tells the "[" branch that a [..](..) inside its text became a link.
   var anchors = 0, inLink = 0;
@@ -255,6 +289,9 @@ var MDParser = (function () {
           } else inlineInto(parent, r.text);
           i += r.len; continue;
         }
+        m = s.charAt(i + 1) === "^" && NOTE_REF_RE.exec(s.slice(i, i + 204)); // stops at the next "[": linear
+        var note = m && notes[refKey(m[1])];
+        if (note) { flush(); parent.appendChild(noteRef(note)); i += m[0].length; continue; }
         buf += c; i++; continue;
       }
       if (c === "<") {
@@ -339,7 +376,7 @@ var MDParser = (function () {
     }
   }
   function tokenizeInline(text) {
-    budget(text); refs = Object.create(null); inLink = 0;
+    budget(text); refs = Object.create(null); resetNotes(); inLink = 0;
     var frag = document.createDocumentFragment();
     inlineInto(frag, text); return frag;
   }
@@ -369,7 +406,7 @@ var MDParser = (function () {
   function isBlockStart(line, col) {
     line = untab(line, col);
     return line.trim() === "" || FENCE_RE.test(line) || ATX_RE.test(line) ||
-      HR_RE.test(line) || QUOTE_RE.test(line) || COMMENT_RE.test(line) || (indentOf(line, col) < 4 && itemOf(line, col) !== null);
+      HR_RE.test(line) || QUOTE_RE.test(line) || COMMENT_RE.test(line) || NOTE_RE.test(line) || (indentOf(line, col) < 4 && itemOf(line, col) !== null);
   }
   function splitRow(line) { // pipe-table row -> trimmed cells, honoring \|
     var s = line.trim();
@@ -416,6 +453,25 @@ var MDParser = (function () {
     }
     if (body.children.length) table.appendChild(body);
     out.appendChild(table); return j;
+  }
+  function blockNote(lines, i, col) { // [^label]: text, lazy lines, then anything indented by 4; returns the next line, or i if over the cap
+    var m = NOTE_RE.exec(lines[i]), key = refKey(m[1]), body = [m[2]], j = i + 1;
+    if (!(key in notes) && noteCount >= MAX_NOTES) return i;
+    while (j < lines.length) {
+      var k = j;
+      while (k < lines.length && lines[k].trim() === "") k++;
+      if (k < lines.length && indentOf(lines[k], col) >= 4) {
+        for (; j < k; j++) body.push("");
+        body.push(dedent(lines[j++], 4, col)); continue;
+      }
+      if (k > j || k === lines.length || body[body.length - 1].trim() === "" || isBlockStart(lines[j], col)) break;
+      body.push(lines[j++]);
+    }
+    var outer = queue, li = el("li"); // its own queue: a note nobody refers to must not count as a reference
+    queue = [];
+    if (!(key in notes)) { noteCount++; notes[key] = { li: li, queue: queue, uses: 0, n: 0 }; } // the first definition wins
+    parseBlocks(body, li, col + 4);
+    queue = outer; return j;
   }
   function blockList(lines, i, out, col) {
     var first = itemOf(lines[i], col);
@@ -535,6 +591,7 @@ var MDParser = (function () {
       }
       if (itemOf(line, col)) { i = blockList(lines, i, out, col); continue; }
       if (define(line)) { i++; continue; }
+      if (NOTE_RE.test(line)) { var next = blockNote(lines, i, col); if (next !== i) { i = next; continue; } }
       if (i + 1 < lines.length && /^ {0,3}=+ *$/.test(untab(lines[i + 1], col))) { // setext h1
         var h1 = el("h1"); later(h1, line.trim()); out.appendChild(h1); i += 2; continue;
       }
@@ -549,11 +606,11 @@ var MDParser = (function () {
   }
   function parse(text) {
     budget(text);
-    hlLeft = HL_MAX_SPANS; refs = Object.create(null); refCount = 0; queue = []; inLink = 0;
+    hlLeft = HL_MAX_SPANS; refs = Object.create(null); refCount = 0; queue = []; resetNotes(); inLink = 0;
     var frag = document.createDocumentFragment();
     parseBlocks(String(text == null ? "" : text).replace(/\r\n?/g, "\n").split("\n"), frag, 0);
-    for (var k = 0; k < queue.length; k++) inlineInto(queue[k][0], queue[k][1]);
-    queue = [];
+    inlineQueue(queue); queue = [];
+    noteSection(frag);
     return frag;
   }
   return { parse: parse, tokenizeInline: tokenizeInline, isSafeUrl: safeUrl };

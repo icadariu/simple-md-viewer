@@ -213,7 +213,6 @@ for (const [md, want] of [
   ["[a]\n[a]: ./1", "[a] [a]: ./1"], // a definition cannot interrupt a paragraph
   ["> [q]: ./q\n\n[q]", "(BLOCKQUOTE:)<./q|q>"],
   ["```\n[c]: ./c\n```\n\n[c]", "(PRE:(CODE:[c]: ./c))[c]"],
-  ["[^1]: ./n\n\n[^1]", "[^1]: ./n[^1]"], // footnotes are not references
   ["[a]: ./x y\n\n[a]", "[a]: ./x y[a]"],
   ["[j]: javascript:alert(1)\n[d]: data:text/html,x\n[p]: //evil.com\n[f]: file:///etc/passwd\n[w]: c|/x\n\n[j] [t][d] [p][] [f] [w]", "j t p f w"],
   ["[j]: <javascript:alert(1)>\n\n![j] [j]", "(SPAN:[image: j]) j"],
@@ -247,6 +246,38 @@ fast("nested links", ("[".repeat(300) + "x" + "](y)".repeat(170) + " ").repeat(1
   const over = flat(parser.parse(Array.from({ length: 10001 }, (_, k) => "[" + k + "]: x").join("\n") + "\n\n[9999]"));
   assert.strictEqual(over, "[10000]: x<x|9999>", "definitions over the cap stay visible");
 }
+
+// 2d2. Footnotes, numbered by first use and listed at the end. Ids are counters, never the label.
+const fn = (n) => n.data !== undefined ? n.data : n.tagName === "A" ? "<" + n.attrs.href + (n.id ? " " + n.id : "") + "|" + n.childNodes.map(fn).join("") + ">"
+  : (/^(#FRAG|P|SUP)$/.test(n.tagName) ? "" : n.tagName + (n.id ? " " + n.id : "")) + (n.tagName === "P" || n.tagName === "#FRAG" || n.tagName === "SUP" ? n.childNodes.map(fn).join("") : "(" + n._t + n.childNodes.map(fn).join("") + ")");
+const R = (n, k) => "<#mdreader-fn" + n + " mdreader-fnref" + n + (k ? "-" + k : "") + "|" + (n + 1) + ">", B = (n, k) => " <#mdreader-fnref" + n + (k ? "-" + k : "") + "|\u2191" + (k ? k + 1 : "") + ">";
+const NOTES = (...li) => "SECTION(OL(" + li.map((t, n) => "LI mdreader-fn" + n + "(" + t + ")").join("") + "))";
+for (const [md, want] of [
+  ["a[^1] b[^x] c[^1]\n\n[^x]: X\n[^1]: one", "a" + R(0) + " b" + R(1) + " c" + R(0, 1) + NOTES("one" + B(0) + B(0, 1), "X" + B(1))],
+  ["a[^nope]\n\n[^u]: unused[^u]", "a[^nope]"],
+  ["a[^A]\n[^a]: *case*", "a" + R(0) + NOTES("EM(case)" + B(0))],
+  ["a[^1]\n\n[^1]: p\nlazy\n\n    q\n\n  not", "a" + R(0) + "not" + NOTES("p lazyq" + B(0))],
+  ["a[^1]\n\n[^1]: see[^2]\n[^2]: two[^1]", "a" + R(0) + NOTES("see" + R(1) + B(0) + B(0, 1), "two" + R(0, 1) + B(1))],
+  ["[t[^1]](https://x.io)\n\n[^1]: n", "[t" + R(0) + "](<https://x.io|https://x.io>)" + NOTES("n" + B(0))], // no link inside a link
+  ["[^1](https://x.io)\n\n[^1]: n", "<https://x.io|^1>"],
+  ["a[^1]\n\n[^1]: first\n[^1]: second", "a" + R(0) + NOTES("first" + B(0))],
+  ["> [^1]: q\n\na[^1]", "BLOCKQUOTE()a" + R(0) + NOTES("q" + B(0))],
+  ["a[^1]\n\n[^1]:\n    - l", "a" + R(0) + NOTES("UL(LI(l))" + B(0))],
+  ["a[^1]\n\n[^1]:\tt\n\n\tq", "a" + R(0) + NOTES("tq" + B(0))],
+  ["# h[^1]\n\n| [^1] |\n|-|\n\n[^1]: n", "H1(h" + R(0) + ")TABLE(THEAD(TR(TH(" + R(0, 1) + "))))" + NOTES("n" + B(0) + B(0, 1))],
+  ["`[^1]` \\[^1] ![^1]\n\n[^1]: n", "CODE([^1]) [^1] !" + R(0) + NOTES("n" + B(0))],
+  ["a[^__proto__] b[^constructor] c[^\"><b>]\n\n[^__proto__]: p\n[^\"><b>]: q", "a" + R(0) + " b[^constructor] c" + R(1) + NOTES("p" + B(0), "q" + B(1))],
+  ["a[^1]\n\n[^1]: [x](javascript:alert) ![i](https://x.io/i.png)", "a" + R(0) + NOTES("x SPAN([image: i])" + B(0))],
+  ["a[^b c] d[^]\n\n[^b c]: x", "a[^b c] d[^][^b c]: x"],
+]) assert.strictEqual(parser.parse(md).childNodes.map(fn).join(""), want, JSON.stringify(md));
+assert.strictEqual(parser.parse("a").childNodes.length, 1, "no notes left over from the document before");
+assert.strictEqual(flat(parser.parse(Array.from({ length: 10001 }, (_, k) => "[^" + k + "]: n\n").join("") + "\na[^10000]")).slice(-9), "a[^10000]", "a definition over the cap shows as text");
+fast("footnote references", "[^1]: n\n\n" + "[^1]".repeat(49000));
+fast("footnote openers", "[^".repeat(500000));
+fast("footnote labels", ("[^" + "a".repeat(199) + " ").repeat(5000));
+fast("footnote definitions", Array.from({ length: 20000 }, (_, k) => "[^" + k + "]: [^" + (k + 1) + "]\n").join("") + "\n[^0]");
+fast("nested footnotes", Array.from({ length: 900 }, (_, k) => " ".repeat(4 * k) + "[^" + k + "]: a\n\n").join("") + "[^0]");
+fast("footnote blank lines", "[^1]: a" + "\n".repeat(200000) + "b");
 
 // 2e. Task lists: a disabled checkbox, only at the start of an item's first paragraph.
 for (const [md, want] of [
@@ -470,6 +501,7 @@ for (const [md, want] of [
   ["# \u2699\ufe0f Setup\n\n[x](#-setup) [x](#\ufe0f-setup)", "#mdreader-h0 #mdreader-h0"],
   ["# Logo ![alt](x.png)\n\n[x](#logo-)", "#mdreader-h0"],
   ["# A\n\n> - [x](#a)", "#mdreader-h0"],
+  ["# A[^1]\n\n# mdreader-fn0\n\n[x](#a)\n\n[^1]: n", "#mdreader-fn0 #mdreader-h0 #mdreader-fnref0"], // a heading cannot take over a footnote link
   ["# A\n\n[x](#nope) [x](#) [x](#%E0) [x](#__proto__) [x](#constructor) [x](./b.md#a) [x](https://x.io/#a)",
     "#nope # #%E0 #__proto__ #constructor ./b.md#a https://x.io/#a"],
   ["# __proto__\n\n# constructor\n\n[x](#proto) [x](#constructor)", "#mdreader-h0 #mdreader-h1"],
@@ -484,6 +516,9 @@ for (const [name, md] of [["same headings", "# a\n".repeat(20000)], ["numbered h
   await run(md + "\n[x](#a)");
   assert(Date.now() - t < 2000, name + ": " + (Date.now() - t) + "ms");
 }
+
+d = await run("# A[^1] b\n\n[^1]: n");
+assert.strictEqual(text(d.body.childNodes[0]), "A b", "the contents leave out footnote numbers");
 
 // 5d2. A document over the element cap stays raw, like one over the step budget.
 d = await run("# a\n".repeat(100001));
