@@ -173,6 +173,8 @@ opening a file makes no request. CI runs both.
   for images (`![alt][label]`). A label, and a `[label]: url "title"`
   definition, must fit on one line; titles are ignored. Past 10000
   definitions, or with a URL over 1000 characters, a definition shows as text
+- Footnotes (`[^label]` and `[^label]: text`), numbered by first use and listed
+  at the end with links both ways; indent further paragraphs by four spaces
 - Hard line breaks (two trailing spaces or backslash)
 
 ## Not supported
@@ -186,7 +188,6 @@ Not yet:
 
 - Images — they show as `[image: alt]` text; nothing is loaded from disk or
   network ([#5](https://github.com/icadariu/simple-md-viewer/issues/5)).
-- Footnotes ([#3](https://github.com/icadariu/simple-md-viewer/issues/3)).
 
 ## Files
 
