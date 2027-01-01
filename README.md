@@ -97,10 +97,9 @@ then the page stays raw and the extensions menu shows "Can't read and change
 data on this site".
 
 **Permanent:** Firefox release builds only install signed add-ons. Signing your
-own copy needs a (free) addons.mozilla.org account. Unlisted copies are never
-public and do not update themselves: repeat the steps for a new version.
-
-On the website, without API keys:
+own copy needs a (free) addons.mozilla.org account. Copies submitted as
+**On your own** are never public and do not update themselves: repeat the steps
+for a new version.
 
 1. Download `simple-md-viewer-X.Y.Z.xpi` from the
    [latest release](https://github.com/icadariu/simple-md-viewer/releases/latest).
@@ -109,20 +108,6 @@ On the website, without API keys:
 3. In `about:addons`, open the gear menu, choose **Install Add-on From File…**
    and pick the signed `.xpi`.
 4. Allow local files as described above.
-
-Or from a terminal:
-
-1. Create API credentials at
-   <https://addons.mozilla.org/developers/addon/api/key/> and export them as
-   `WEB_EXT_API_KEY` and `WEB_EXT_API_SECRET`.
-2. Check out the release to install (`git checkout vX.Y.Z`) and run
-   `make sign`. It refuses anything but a clean release tag, because
-   addons.mozilla.org accepts each version only once. It uploads as
-   **unlisted** (never public) and writes the signed `.xpi` to `dist/`.
-   `make sign CHANNEL=listed` submits a new version of the public listing
-   instead.
-3. Install the signed `.xpi` from `dist/` and allow local files, as in steps 3
-   and 4 above.
 
 Firefox Developer Edition, Nightly or ESR can instead install the unsigned
 `.xpi` from the GitHub release, or from `make build`
@@ -210,7 +195,7 @@ simple-md-viewer/
 │   └── popup.html / popup.js  Toolbar popup: saved settings, GitHub file click
 ├── icons/               Add-on icons (48, 96)
 ├── docs/                README screenshots, demo.md and the script that takes them
-├── Makefile             make build / lint / sign / test / release / screenshots
+├── Makefile             make build / lint / test / release / screenshots
 ├── .github/             CI and release workflows and their scripts
 └── test/
     ├── check.js         Zero-dependency regression check (node)

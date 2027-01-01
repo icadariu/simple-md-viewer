@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: help test build lint sign screenshots _package
+.PHONY: help test build lint screenshots _package
 
 # A release tag on HEAD is the version. Anything else is a dev build and keeps
 # the 0.0.0 placeholder of manifest.json.
@@ -11,11 +11,6 @@ export VERSION
 DIST := dist
 XPI := $(DIST)/simple-md-viewer-$(VERSION).xpi
 WEB_EXT := npx --yes web-ext@10.7.0
-# unlisted: signed for your own install, never public. listed: a new version of the public listing.
-CHANNEL ?= unlisted
-ifneq ($(filter listed unlisted,$(CHANNEL)),$(CHANNEL))
-$(error CHANNEL must be listed or unlisted)
-endif
 
 help: ## Show this help
 	@grep -hE '^[a-zA-Z_-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "}; {printf "  %-12s %s\n", $$1, $$2}'
@@ -39,11 +34,6 @@ _package:
 
 lint: _package ## Run Mozilla's add-on linter on the package (downloads web-ext)
 	dir=$$(mktemp -d) && unzip -q $(XPI) -d "$$dir" && $(WEB_EXT) lint --source-dir "$$dir"
-
-sign: build ## Sign a checked-out release tag via addons.mozilla.org: CHANNEL=unlisted (default) or listed (needs WEB_EXT_API_KEY, WEB_EXT_API_SECRET)
-	@[ -n "$(TAG_VERSION)" ] && [ "$(VERSION)" = "$(TAG_VERSION)" ] && [ -z "$$(git status --porcelain)" ] || { echo "[ERROR] check out a release tag with a clean tree first: git checkout vX.Y.Z"; exit 1; }
-	@[ -n "$$WEB_EXT_API_KEY" ] && [ -n "$$WEB_EXT_API_SECRET" ] || { echo "[ERROR] set WEB_EXT_API_KEY and WEB_EXT_API_SECRET"; exit 1; }
-	dir=$$(mktemp -d) && unzip -q $(XPI) -d "$$dir" && $(WEB_EXT) sign --channel=$(CHANNEL) --source-dir "$$dir" --artifacts-dir $(DIST)
 
 screenshots: ## Regenerate docs/raw.png + docs/rendered.png from docs/demo.md (needs firefox)
 	./docs/screenshots.sh
