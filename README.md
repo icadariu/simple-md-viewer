@@ -147,13 +147,17 @@ stays raw, check that `raw.githubusercontent.com` is allowed under
 ## Test
 
 ```sh
-make test        # or: node test/check.js && node test/release.js
-make lint        # Mozilla's add-on linter; downloads web-ext
+make test          # or: node test/check.js && node test/release.js
+make test-firefox  # the packaged extension in a headless Firefox
+make lint          # Mozilla's add-on linter; downloads web-ext
 ```
 
 Checks the link allowlist, image placeholders, the no-HTML-sink and
 permission and site-access invariants, the render/raw toggle and the popup
 against a minimal fake DOM, then the release scripts and the packaged version.
+`make test-firefox` installs the package in a throwaway Firefox profile and
+opens real local files: rendering, the Raw button, a popup setting, and that
+opening a file makes no request. CI runs both.
 
 ## Supported Markdown
 
@@ -202,6 +206,7 @@ simple-md-viewer/
 ├── .github/             CI and release workflows and their scripts
 └── test/
     ├── check.js         Zero-dependency regression check (node)
+    ├── firefox.js       The packaged extension in a real headless Firefox (node, firefox)
     ├── release.js       Release scripts and packaging check (node, git, make, zip)
     └── test.md          Fixture: every supported construct, incl. syntax highlighting
 ```
