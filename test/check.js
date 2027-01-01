@@ -328,6 +328,11 @@ assert.deepStrictEqual(Object.keys(m).sort(),
 assert.deepStrictEqual(Object.keys(m.browser_specific_settings), ["gecko"]);
 assert.deepStrictEqual(m.permissions, ["activeTab", "storage"]);
 assert.strictEqual(m.action.default_popup, "popup/popup.html");
+assert.deepStrictEqual(Object.keys(m.icons), ["48", "96", "128"]); // 128: the size store listings show
+for (const [size, file] of [...Object.entries(m.icons), ...Object.entries(m.action.default_icon)]) {
+  const png = fs.readFileSync(path.join(__dirname, "..", file)); // width and height of the PNG header
+  assert.deepStrictEqual([png.readUInt32BE(16), png.readUInt32BE(20)], [Number(size), Number(size)], file);
+}
 assert.deepStrictEqual(m.content_scripts.map((c) => c.matches),
   [["file://*/*.md", "file://*/*.markdown", "file://*/*.mdown", "file://*/*.mkd",
     // "?*" twins: match patterns see the query string, and private files carry ?token=

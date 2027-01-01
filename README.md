@@ -200,7 +200,7 @@ simple-md-viewer/
 │   └── style.css        Light/dark styling, scoped to pages it transformed
 ├── popup/
 │   └── popup.html / popup.js  Toolbar popup: saved settings, GitHub file click
-├── icons/               Add-on icons (48, 96)
+├── icons/               Add-on icons (48, 96, 128)
 ├── docs/                README screenshots, demo.md and the script that takes them
 ├── Makefile             make build / lint / test / release / screenshots
 ├── .github/             CI and release workflows and their scripts
