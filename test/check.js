@@ -324,6 +324,8 @@ assert(/html\[data-md-reader-hl="off"\]/.test(css) && css.includes(".md-tok-kw")
 const m = JSON.parse(read("manifest.json"));
 assert.deepStrictEqual(Object.keys(m).sort(),
   ["action", "browser_specific_settings", "content_scripts", "description", "icons", "manifest_version", "name", "permissions", "version"]);
+// A "gecko_android" key makes addons.mozilla.org list the version for Android, where it is not tested.
+assert.deepStrictEqual(Object.keys(m.browser_specific_settings), ["gecko"]);
 assert.deepStrictEqual(m.permissions, ["activeTab", "storage"]);
 assert.strictEqual(m.action.default_popup, "popup/popup.html");
 assert.deepStrictEqual(m.content_scripts.map((c) => c.matches),

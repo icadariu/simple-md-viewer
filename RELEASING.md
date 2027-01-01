@@ -58,8 +58,9 @@ For the public listing:
    **Upload New Version**. Do not submit it as a new add-on.
 2. Under **Where to Host Version**, check that it says **On this site**. The
    page repeats the choice of the last upload; **Change** switches it.
-3. Select the `.xpi`, Firefox for desktop only, and answer **No** to the source
-   code question: nothing is minified or generated.
+3. Select the `.xpi`, tick Firefox and leave **Firefox for Android** unticked (it
+   is not tested there), and answer **No** to the source code question: nothing
+   is minified or generated.
 4. Fill in the details page and submit. Only a public version gets that page:
    if it does not appear, the version went in as **On your own**.
 
