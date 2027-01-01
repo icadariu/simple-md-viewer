@@ -25,6 +25,8 @@ Screenshots of `docs/demo.md` rendered by the real `content/` scripts
 - A table of contents on the left for documents with headings. Hidden on
   narrow screens. Drag its right edge to resize it (8-40rem, default 14rem;
   or focus the edge and use the arrow keys); the width is saved.
+- Links to a heading in the same document (`[Install](#install)`) work as on
+  GitHub.
 - Anywhere else, the toolbar button opens a popup with the theme, the reading
   width (30-200rem; default 46rem), a Full width switch and a Syntax
   highlighting switch.

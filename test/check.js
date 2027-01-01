@@ -20,6 +20,10 @@ function el(tag) {
     get childElementCount() { return this.childNodes.length; },
     get firstElementChild() { return this.childNodes[0]; },
     get children() { return this.childNodes.filter((n) => n.tagName); },
+    getAttribute(k) { return k in this.attrs ? this.attrs[k] : null; },
+    querySelectorAll(tag) { // tag names only
+      return this.children.flatMap((n) => [...(n.tagName === tag.toUpperCase() ? [n] : []), ...n.querySelectorAll(tag)]);
+    },
   };
 }
 const text = (n) => n.data !== undefined ? n.data : n.textContent;
@@ -276,6 +280,31 @@ d = await run("# A\n## B");
   const heads = article.childNodes[0].children; // fake appendChild keeps the fragment as one child
   assert.strictEqual(heads[0].id, "mdreader-h0");
   assert.strictEqual(heads[1].id, "mdreader-h1");
+}
+
+// 5d. "#slug" links point at the generated heading ids, by the slug GitHub gives each heading.
+for (const [md, want] of [
+  ["[x](#last-part)\n\n# One\n\n## Last part", "#mdreader-h1"],
+  ["# A\n\n# A\n\n# A-1\n\n# A\n\n[x](#a) [x](#a-1) [x](#a-1-1) [x](#a-2)", "#mdreader-h0 #mdreader-h1 #mdreader-h2 #mdreader-h3"],
+  ["# What's `new` in v1.2_x?\n\n[x](#whats-new-in-v12_x)", "#mdreader-h0"],
+  ["# A \u2014 b & c\n\n[x](#a--b--c)", "#mdreader-h0"],
+  ["# \u00dcber \u65e5\u672c\n\n[x](#\u00fcber-\u65e5\u672c) [x](#%C3%BCber-%E6%97%A5%E6%9C%AC) [x](#\u00dcber-\u65e5\u672c)", "#mdreader-h0 #mdreader-h0 #mdreader-h0"],
+  ["# \u2699\ufe0f Setup\n\n[x](#-setup) [x](#\ufe0f-setup)", "#mdreader-h0 #mdreader-h0"],
+  ["# Logo ![alt](x.png)\n\n[x](#logo-)", "#mdreader-h0"],
+  ["# A\n\n> - [x](#a)", "#mdreader-h0"],
+  ["# A\n\n[x](#nope) [x](#) [x](#%E0) [x](#__proto__) [x](#constructor) [x](./b.md#a) [x](https://x.io/#a)",
+    "#nope # #%E0 #__proto__ #constructor ./b.md#a https://x.io/#a"],
+  ["# __proto__\n\n# constructor\n\n[x](#proto) [x](#constructor)", "#mdreader-h0 #mdreader-h1"],
+]) {
+  d = await run(md);
+  const art = d.body.children.find((n) => n.tagName === "ARTICLE");
+  assert.strictEqual(art.querySelectorAll("a").map((a) => a.attrs.href).join(" "), want, JSON.stringify(md));
+  assert(art.querySelectorAll("h1").every((h) => /^mdreader-h\d+$/.test(h.id)), "ids never come from the document");
+}
+for (const [name, md] of [["same headings", "# a\n".repeat(20000)], ["numbered headings", Array.from({ length: 20000 }, (_, k) => "# a-" + k + "\n# a\n").join("")]]) {
+  const t = Date.now();
+  await run(md + "\n[x](#a)");
+  assert(Date.now() - t < 2000, name + ": " + (Date.now() - t) + "ms");
 }
 
 // 5e. Splitter: ARIA attrs, pointer drag (save on release only), keyboard.
