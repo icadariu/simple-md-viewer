@@ -173,6 +173,27 @@ fast("tabs", "\t".repeat(1000000) + "a");
 fast("tabs after markers", ("-" + "\t".repeat(1000) + "a\n").repeat(1000));
 fast("tab lines", "- a\n" + ("\t".repeat(50) + "b\n").repeat(20000));
 
+// 2c2. GitHub alerts: a quote whose first line is only a known label. The class comes from a fixed list, never from the document.
+const alertOf = (md) => { const q = parser.parse(md).childNodes[0]; return [q.tagName, q.className, q.childNodes.map(shape).join("")].join("|"); };
+for (const [label, title] of [["NOTE", "Note"], ["TIP", "Tip"], ["IMPORTANT", "Important"], ["WARNING", "Warning"], ["CAUTION", "Caution"]]) {
+  const want = "BLOCKQUOTE|md-alert md-alert-" + label.toLowerCase() + "|P(" + title + ")P(a EM(b))";
+  assert.strictEqual(alertOf("> [!" + label + "]\n> a *b*"), want);
+  assert.strictEqual(alertOf(">[!" + label.toLowerCase() + "]  \n>\n> a *b*"), want, "any case, no space after >, blank line after the label");
+}
+assert.strictEqual(parser.parse("> [!NOTE]\n> a").childNodes[0].childNodes[0].className, "md-alert-title");
+assert.strictEqual(alertOf(">\n> [!NOTE]\n> a"), "BLOCKQUOTE|md-alert md-alert-note|P(Note)P(a)");
+assert.strictEqual(alertOf("> [!TIP]\n> - a\n>\n> > b\nc"), "BLOCKQUOTE|md-alert md-alert-tip|P(Tip)UL(LI(a))BLOCKQUOTE(P(b c))");
+for (const md of ["> [!NOPE]\n> a", "> [!__proto__]\n> a", "> [!constructor]\n> a", "> [!NOTE] a\n> b", "> a\n> [!NOTE]", "> [!NOTE]", "> [!NOTE]\n>\n> ",
+  "> \\[!NOTE]\n> a", "> [NOTE]\n> a", "> [!NOTE]x\n> a", ">     [!NOTE]\n> a", "> > [!NOTE]\n> > a"]) {
+  const q = parser.parse(md).childNodes[0];
+  assert.strictEqual(q.tagName + q.className, "BLOCKQUOTE", JSON.stringify(md));
+  assert(!/^(P|BLOCKQUOTE\(P)\(Note\)/.test(shape(q.childNodes[0])), JSON.stringify(md));
+}
+assert.strictEqual(parser.parse("- a\n\n  > [!NOTE]\n  > b").childNodes[0].childNodes[0].childNodes[1].className, "", "not inside a list, as on GitHub");
+fast("alerts", "> [!NOTE]\n> a\n\n".repeat(40000));
+fast("alert after blank lines", ">\n".repeat(500000) + "> [!NOTE]\n> a");
+fast("alert label", "> [!" + "N".repeat(1000000) + "]\n> a");
+
 // 2d. Reference links: same allowlist as inline links, definitions are removed, unknown labels stay literal.
 const flat = (n) => n.data !== undefined ? n.data : n.tagName === "#FRAG" || n.tagName === "P" ? n.childNodes.map(flat).join("")
   : n.tagName === "A" ? "<" + n.attrs.href + "|" + n.childNodes.map(flat).join("") + ">"

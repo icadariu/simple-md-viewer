@@ -125,6 +125,31 @@ Indented code block:
 >
 > Back to level one.
 
+## Alerts
+
+> [!NOTE]
+> A note with **bold** and a [link](https://example.com).
+
+> [!TIP]
+> A tip with a list:
+>
+> - one
+> - two
+
+> [!IMPORTANT]
+> An important point.
+
+> [!WARNING]
+> A warning with `code`.
+
+> [!CAUTION]
+> A caution.
+
+**Must stay a plain quote** (unknown label):
+
+> [!OTHER]
+> Not an alert.
+
 ## Table (alignment)
 
 | Left | Center | Right | Default |
