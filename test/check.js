@@ -124,6 +124,35 @@ assert.strictEqual(parser.parse("# a\u2028b").childNodes[0].tagName, "H1"); // U
 assert.strictEqual(parser.parse("a  \nb").childNodes[0].childNodes.map((n) => n.tagName || n.data).join("|"), "a|BR|b");
 assert.strictEqual(parser.parse("see http://x.io/a).").childNodes[0].childNodes[1].attrs.href, "http://x.io/a");
 
+// 2c. A tab moves to the next multiple of 4 columns, as in CommonMark: in front of a block, after a list marker and after ">".
+for (const [md, want] of [
+  ["p\n\n\tcode", "P(p)PRE(CODE(code))"],
+  ["p\n\n  \tcode", "P(p)PRE(CODE(code))"],
+  ["\ta\n\n\t\tb\tc\n    d", "PRE(CODE(a\n\n\tb\tc\nd))"], // tabs inside the code stay tabs
+  ["p\n\tq", "P(p q)"],
+  ["p\n\t- q", "P(p - q)"],
+  ["\t# h", "PRE(CODE(# h))"],
+  ["- a\n\t- b\n\t\t- c\n\t\t\t- d\n\t- e", "UL(LI(P(a)UL(LI(P(b)UL(LI(P(c)UL(LI(d)))))LI(e))))"],
+  ["1. a\n\t1. b\n\t\t- c\n2. d", "OL(LI(P(a)OL(LI(P(b)UL(LI(c)))))LI(d))"],
+  ["10. a\n\t- b", "OL(LI(P(a)UL(LI(b))))"],
+  ["100. a\n\t- b", "OL(LI(P(a - b)))"],
+  ["- a\n\n\tb", "UL(LI(P(a)P(b)))"],
+  ["- a\n\n  \tb", "UL(LI(P(a)P(b)))"], // the tab is 2 columns wide here
+  ["- a\n\n\t\tb", "UL(LI(P(a)PRE(CODE(  b))))"],
+  ["- a\n\n\t```\n\tx\n\t\ty\n\t```\n\n\tb", "UL(LI(P(a)PRE(CODE(x\n\ty))P(b)))"], // content also loses the indent of its fence
+  ["- a\n  ```\n  \tx\n  ```", "UL(LI(P(a)PRE(CODE(\tx))))"],
+  ["-\ta\n-\tb\n\n\tc", "UL(LI(a)LI(P(b)P(c)))"],
+  ["- a\n  \t---", "UL(LI(H2(a)))"],
+  ["1.\ta\n\t-\tb", "OL(LI(P(a)UL(LI(b))))"],
+  [">\ta\n>\n>\t\tb", "BLOCKQUOTE(P(a)PRE(CODE(  b)))"],
+  ["```\n\tx\n```", "PRE(CODE(\tx))"],
+  ["  ```\n    x\n y\n  ```", "PRE(CODE(  x\ny))"],
+]) assert.strictEqual(parser.parse(md).childNodes.map(shape).join(""), want, JSON.stringify(md));
+fast("tab staircase", Array.from({ length: 1000 }, (_, k) => "\t".repeat(k) + "- x").join("\n"));
+fast("tabs", "\t".repeat(1000000) + "a");
+fast("tabs after markers", ("-" + "\t".repeat(1000) + "a\n").repeat(1000));
+fast("tab lines", "- a\n" + ("\t".repeat(50) + "b\n").repeat(20000));
+
 // 2d. Reference links: same allowlist as inline links, definitions are removed, unknown labels stay literal.
 const flat = (n) => n.data !== undefined ? n.data : n.tagName === "#FRAG" || n.tagName === "P" ? n.childNodes.map(flat).join("")
   : n.tagName === "A" ? "<" + n.attrs.href + "|" + n.childNodes.map(flat).join("") + ">"
