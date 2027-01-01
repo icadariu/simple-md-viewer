@@ -2,6 +2,7 @@
  * 1. DOM built ONLY with createElement/createTextNode/createDocumentFragment/appendChild.
  *    NEVER innerHTML/outerHTML/insertAdjacentHTML/document.write/createContextualFragment/
  *    DOMParser/eval — markup in the source is inert text (textContent/createTextNode).
+ *    Closed HTML comments outside code are left out; an unclosed one stays visible text.
  * 2. Zero network: no fetch/XHR/WebSocket; <img> is NEVER created — images become an
  *    inert "[image: alt]" span, so viewing a file triggers no requests.
  * 3. hrefs pass a strict allowlist (only ./-style relative, http(s), mailto, #fragment);
@@ -34,9 +35,10 @@ var MDParser = (function () {
       DEF_RE = /^ {0,3}\[(?!\^)((?:[^\[\]\\]|\\.){1,999})\]:[ \t]*(<[^<>\s]*>|[^<\s]\S*)(?:[ \t]+(?:"[^"]*"|'[^']*'|\([^()]*\)))?[ \t]*$/,
       TASK_RE = /^\[([ xX])\][ \t]+(?=\S)/,
       QUOTE_RE = /^ {0,3}>/, ABS_RE = /^https?:\/\//i,
-      ESC_RE = /^\\([\\`*_{}\[\]()#+\-.!~|>%$])/,
+      ESC_RE = /^\\([\\`*_{}\[\]()#+\-.!~|<>%$])/,
       AUTOLINK_RE = /^(https?:\/\/[^\s<]+|www\.[^\s<]+)/i,
       AUTOLINK_ANGLE_RE = /^<((?:https?:\/\/|mailto:)[^\s<>]+)>/i,
+      COMMENT_RE = /^ {0,3}<!--/,
       TRAIL_PUNCT = "),.;:!?'\"`]";
   // Invariant 5: hard bounds on inline scanning (chars) so pathological repetition
   // (20k backticks / brackets / stars) stays linear instead of quadratic.
@@ -177,8 +179,9 @@ var MDParser = (function () {
     spend(url.length); // a short reference to a long URL must not multiply the output
     return { text: text, url: url, len: len };
   }
-  function inlineLine(parent, s) {
-    var buf = "", i = 0, starts = null, bounds = null, bi = 0;
+  // Returns true when s ends inside a comment that a later line closes (closesLater).
+  function inlineLine(parent, s, closesLater) {
+    var lastClose = -2, buf = "", i = 0, starts = null, bounds = null, bi = 0;
     function flush() { if (buf) { parent.appendChild(txt(buf)); buf = ""; } }
     while (i < s.length) {
       var c = s.charAt(i), m, r;
@@ -246,6 +249,11 @@ var MDParser = (function () {
         buf += c; i++; continue;
       }
       if (c === "<") {
+        if (s.startsWith("<!--", i)) { // "<!-->" and "<!--->" are whole comments
+          if (lastClose === -2) lastClose = s.lastIndexOf("-->"); // once per line: many openers stay linear
+          if (lastClose >= i + 2) { i = s.indexOf("-->", i + 2) + 3; continue; }
+          if (closesLater) { flush(); return true; }
+        }
         m = AUTOLINK_ANGLE_RE.exec(s.slice(i, i + 256)); // windowed: bounded scan
         if (m && safeUrl(m[1])) {
           flush();
@@ -298,11 +306,18 @@ var MDParser = (function () {
       buf += c; i++;
     }
     flush();
+    return false;
   }
   function inlineInto(parent, text) {
-    var lines = String(text).split("\n");
+    var lines = String(text).split("\n"), lastClose = lines.length - 1, open = false;
+    while (lastClose >= 0 && lines[lastClose].indexOf("-->") === -1) lastClose--;
     for (var k = 0; k < lines.length; k++) {
       var line = lines[k], br = false; // two trailing spaces or trailing \ => <br>
+      if (open) { // inside a comment; line lastClose ends it at the latest
+        var ce = line.indexOf("-->");
+        if (ce === -1) continue;
+        line = line.slice(ce + 3); open = false;
+      }
       if (line.endsWith("  ")) {
         br = true;
         var le = line.length;
@@ -310,7 +325,7 @@ var MDParser = (function () {
         line = line.slice(0, le);
       }
       else if (/(^|[^\\])\\$/.test(line)) { br = true; line = line.slice(0, -1); }
-      inlineLine(parent, line);
+      if (inlineLine(parent, line, k < lastClose)) { open = true; br = false; }
       if (k < lines.length - 1) parent.appendChild(br ? el("br") : txt(" "));
     }
   }
@@ -321,7 +336,7 @@ var MDParser = (function () {
   }
   function isBlockStart(line) {
     return line.trim() === "" || FENCE_RE.test(line) || ATX_RE.test(line) ||
-      HR_RE.test(line) || QUOTE_RE.test(line) || ITEM_RE.test(line);
+      HR_RE.test(line) || QUOTE_RE.test(line) || ITEM_RE.test(line) || COMMENT_RE.test(line);
   }
   function splitRow(line) { // pipe-table row -> trimmed cells, honoring \|
     var s = line.trim();
@@ -421,6 +436,8 @@ var MDParser = (function () {
     var i = 0, cost = lines.length;
     for (var c = 0; c < lines.length; c++) cost += lines[c].length;
     spend(cost); // nested lists/quotes re-copy their lines once per level
+    var lastClose = lines.length - 1; // no comment opened after this line can end
+    while (lastClose >= 0 && lines[lastClose].indexOf("-->") === -1) lastClose--;
     while (i < lines.length) {
       var line = lines[i], m;
       if (line.trim() === "") { i++; continue; }
@@ -431,6 +448,12 @@ var MDParser = (function () {
         while (j < lines.length && !closeRe.test(lines[j])) { buf.push(lines[j]); j++; }
         if (j < lines.length) j++;
         out.appendChild(codeBlock(buf.join("\n"), m[3])); i = j; continue;
+      }
+      if (i <= lastClose && COMMENT_RE.test(line)) { // drop it, then parse what follows "-->"
+        var e = i, at = line.indexOf("-->", line.indexOf("<!--") + 2);
+        while (at === -1 && ++e <= lastClose) at = lines[e].indexOf("-->");
+        if (at !== -1) { lines[e] = lines[e].slice(at + 3).trim(); i = e; continue; }
+        lastClose = -1; // only its own line was left, and that "-->" is used up
       }
       if (HR_RE.test(line)) { out.appendChild(el("hr")); i++; continue; }
       if (ATX_RE.test(line)) {

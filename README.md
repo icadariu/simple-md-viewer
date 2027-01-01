@@ -61,7 +61,8 @@ This is the point of the project.
   or `text/markdown`, a single `<pre>`). Anything else is left untouched.
 - **HTML is inert.** The DOM is built exclusively with `createElement()` and
   `textContent`. Any HTML in your document renders as literal text, never
-  markup. `test/check.js` fails if an HTML sink (`innerHTML`, `outerHTML`,
+  markup; only comments (`<!-- ... -->`) are left out, and **Raw** still shows
+  them. `test/check.js` fails if an HTML sink (`innerHTML`, `outerHTML`,
   `insertAdjacentHTML`, `document.write`, `DOMParser`, `eval`, ...) appears.
 - **No requests from rendering.** No `fetch`, no `XMLHttpRequest`, no `<img>`.
   Images render as `[image: alt]` text, and DNS prefetching is switched off on
@@ -174,7 +175,7 @@ against a minimal fake DOM, then the release scripts and the packaged version.
 
 By design:
 
-- Raw HTML passthrough — HTML tags stay visible as text.
+- Raw HTML passthrough — HTML tags stay visible as text, comments are hidden.
 - Export.
 
 Not yet:
