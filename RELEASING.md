@@ -48,8 +48,23 @@ workflow. After the release, upload its `.xpi` on the addons.mozilla.org website
 for the public listing. This needs no API key. There is no terminal signing
 target: it would run unpinned npm packages with the key in the environment.
 
-addons.mozilla.org accepts each version once, so upload only the file from a
-GitHub release, never a local build.
+addons.mozilla.org accepts each version number once, public or not, even after
+the version is deleted. So upload only the file from a GitHub release, never a
+local build, and check the choice in step 2 before picking the file.
+
+For the public listing:
+
+1. On addons.mozilla.org open **My Add-ons** -> **Simple MD Viewer** ->
+   **Upload New Version**. Do not submit it as a new add-on.
+2. Under **Where to Host Version**, check that it says **On this site**. The
+   page repeats the choice of the last upload; **Change** switches it.
+3. Select the `.xpi`, Firefox for desktop only, and answer **No** to the source
+   code question: nothing is minified or generated.
+4. Fill in the details page and submit. Only a public version gets that page:
+   if it does not appear, the version went in as **On your own**.
+
+Firefox updates installed copies by itself once the version is approved; it
+checks every 24 hours by default.
 
 ## Changelog
 
