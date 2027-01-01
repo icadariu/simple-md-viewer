@@ -43,14 +43,13 @@ it, which starts the same workflow.
 ## Install it in release Firefox
 
 Release Firefox only installs signed add-ons, and signing is not part of the
-workflow. After the release, upload the `.xpi` on the website as described in
-the README (no API keys), or sign it from a terminal:
+workflow. After the release, upload its `.xpi` on the addons.mozilla.org website:
+**On your own** for a copy only you install (see the README), **On this site**
+for the public listing. No API key is involved, and there is no target that
+signs from a terminal: that would run npm packages next to the key.
 
-```sh
-git fetch --tags && git checkout vX.Y.Z
-make sign                  # needs WEB_EXT_API_KEY and WEB_EXT_API_SECRET
-git checkout main
-```
+addons.mozilla.org accepts each version once, so upload only the file from a
+GitHub release, never a local build.
 
 ## Changelog
 
