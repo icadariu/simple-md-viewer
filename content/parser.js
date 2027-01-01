@@ -13,8 +13,8 @@
  *    http(s) only.
  * 5. DoS-bound inline scanning: linear code-span runs table, fixed character windows for
  *    link/emphasis matching — no regex retry that can freeze the tab on adversarial input.
- *    A step budget per parse caps the windowed scans; exceeding it throws and content.js
- *    keeps the raw view.
+ *    A step budget per parse caps the windowed scans, and MAX_ELEMENTS caps the elements
+ *    created; exceeding either throws and content.js keeps the raw view.
  * 6. Code highlighting builds spans with textContent only; the tokenizer (highlight.js) is
  *    linear and spans are capped per document (HL_MAX_SPANS) - over the cap a block stays
  *    plain text.
@@ -46,8 +46,10 @@ var MDParser = (function () {
   // Windows above are per opener, so 1 MB of unmatched openers still costs ~1e9 steps.
   // ponytail: flat budget per input char; real documents use far less (see test/check.js).
   var STEPS_PER_CHAR = 32, steps = 0;
-  function budget(text) { steps = 32 * 1024 + STEPS_PER_CHAR * String(text).length; }
+  function budget(text) { steps = 32 * 1024 + STEPS_PER_CHAR * String(text).length; elements = 0; }
   function spend(n) { if ((steps -= n) < 0) throw new Error("Simple MD Viewer: parse budget exceeded"); }
+  // Steps do not bound layout: a 2 MB file of short lines is a million elements, seconds of work for Firefox.
+  var MAX_ELEMENTS = 200000, elements = 0;
   // Invariant 6: cap highlight spans per parse; ~1 span per char of a 2 MB file is the same DOM amplification as an oversized table.
   var HL_MAX_SPANS = 20000, hlLeft = 0;
   // Inline text waits in a queue until all blocks are parsed: a definition may follow its use.
@@ -67,7 +69,11 @@ var MDParser = (function () {
     refs[key] = m[2].replace(/^<(.*)>$/, "$1"); refCount++;
     return true;
   }
-  function el(tag) { return document.createElement(tag); }
+  function el(tag) {
+    elements += /^h\d$/.test(tag) ? 2 : 1; // content.js adds a contents link for a heading
+    if (elements > MAX_ELEMENTS) throw new Error("Simple MD Viewer: too many elements");
+    return document.createElement(tag);
+  }
   function txt(s) { return document.createTextNode(s); }
   function codeBlock(text, info) {
     var pre = el("pre"), code = el("code");

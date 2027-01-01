@@ -118,6 +118,12 @@ for (const [md, tag, cls] of [["~~~\na\n~~~", "PRE", ""], ["````  js  \na\n````"
 assert.deepStrictEqual(parser.parse('```yaml title="x"\na: 1\n```\n\nafter').childNodes.map((n) => n.tagName + ":" + text(n)), ["PRE:a: 1", "P:after"]);
 const docs = read("test/test.md") + "\n\n" + read("README.md") + "\n\n" + read("docs/demo.md") + "\n\n";
 assert.doesNotThrow(() => parser.parse(docs.repeat(Math.floor(2000000 / docs.length))));
+// Every short line can become an element and Firefox needs seconds to lay out a million of them: past the cap the file stays raw.
+for (const [name, unit, max] of [["rules", "***\n", 200000], ["headings, which also get a contents link", "# a\n", 100000], ["inline", "`a` ", 199999]]) {
+  assert.doesNotThrow(() => parser.parse(unit.repeat(max)), name);
+  assert.throws(() => parser.parse(unit.repeat(max + 1)), /too many elements/, name);
+}
+assert.doesNotThrow(() => parser.parse("***\n".repeat(200000)), "the count starts again for each document");
 assert.strictEqual(text(parser.parse("# Title ##")), "Title");
 assert.strictEqual(text(parser.parse("# a#")), "a#");
 assert.strictEqual(parser.parse("# a\u2028b").childNodes[0].tagName, "H1"); // U+2028 is not a line ending
@@ -407,6 +413,11 @@ for (const [name, md] of [["same headings", "# a\n".repeat(20000)], ["numbered h
   await run(md + "\n[x](#a)");
   assert(Date.now() - t < 2000, name + ": " + (Date.now() - t) + "ms");
 }
+
+// 5d2. A document over the element cap stays raw, like one over the step budget.
+d = await run("# a\n".repeat(100001));
+assert.strictEqual(d.body.childNodes[0], d.pre);
+assert(!d.body.classList.contains("mdreader-rendered"));
 
 // 5e. Splitter: ARIA attrs, pointer drag (save on release only), keyboard.
 d = await run("# Hi");
