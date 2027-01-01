@@ -177,8 +177,10 @@ against a minimal fake DOM, then the release scripts and the packaged version.
 - Task lists (`- [ ]`, `- [x]`) as read-only checkboxes
 - Tables (GFM pipe syntax, with alignment)
 - Links `[text](url)`, autolinks, images (as `[image: alt]` text)
-- Reference links `[text][label]`, `[label][]`, `[label]`, with the
-  `[label]: url "title"` definition on one line (titles are ignored)
+- Reference links `[text][label]`, `[label][]`, `[label]`, and the same forms
+  for images (`![alt][label]`). A label, and a `[label]: url "title"`
+  definition, must fit on one line; titles are ignored. Past 10000
+  definitions, or with a URL over 1000 characters, a definition shows as text
 - Hard line breaks (two trailing spaces or backslash)
 
 ## Not supported

@@ -51,12 +51,17 @@ var MDParser = (function () {
   // Inline text waits in a queue until all blocks are parsed: a definition may follow its use.
   var MAX_REFS = 10000, refs = Object.create(null), refCount = 0, queue = [];
   function later(node, text) { queue.push([node, text]); }
-  function refKey(label) { return label.trim().replace(/\s+/g, " ").toLowerCase().toUpperCase(); }
+  // A link text holds no second link: inLink > 0 makes autolinks plain text, and anchors
+  // (a running count) tells the "[" branch that a [..](..) inside its text became a link.
+  var anchors = 0, inLink = 0;
+  function refKey(label) { // Unicode case fold; only dotless i (U+0131) needs to skip the upper-casing
+    return label.trim().replace(/\s+/g, " ").replace(/[^\u0131]+/g, function (x) { return x.toLowerCase().toUpperCase(); });
+  }
   function define(line) { // true when the line is a definition (and is dropped from the output)
     var m = DEF_RE.exec(line), key = m && refKey(m[1]);
-    if (!key || m[2].length > LINK_SPAN) return false;
+    if (!key) return false;
     if (key in refs) return true; // the first definition wins
-    if (refCount >= MAX_REFS) return false;
+    if (m[2].length > LINK_SPAN || refCount >= MAX_REFS) return false; // stays visible as text
     refs[key] = m[2].replace(/^<(.*)>$/, "$1"); refCount++;
     return true;
   }
@@ -95,7 +100,7 @@ var MDParser = (function () {
     a.setAttribute("href", url);
     a.setAttribute("rel", "noopener noreferrer nofollow");
     if (ABS_RE.test(url)) a.setAttribute("target", "_blank");
-    a.appendChild(frag); return a;
+    a.appendChild(frag); anchors++; return a;
   }
   function urlName(url) { return cleanUrl(url).split(/[?#]/)[0].split("/").pop() || "image"; }
   function firstGE(arr, v) { // binary search: first value >= v in sorted arr, else -1
@@ -228,8 +233,12 @@ var MDParser = (function () {
         if (r) {
           flush();
           if (safeUrl(r.url)) { // unsafe scheme: link text only, no anchor
-            var frag = document.createDocumentFragment();
-            inlineInto(frag, r.text);
+            var frag = document.createDocumentFragment(), before = anchors;
+            inLink++; inlineInto(frag, r.text); inLink--;
+            if (anchors !== before) { // the inner link wins, this "[" and its "](url)" are literal
+              parent.appendChild(txt("[")); parent.appendChild(frag);
+              i += 1 + r.text.length; continue;
+            }
             parent.appendChild(makeAnchor(r.url, frag));
           } else inlineInto(parent, r.text);
           i += r.len; continue;
@@ -242,11 +251,11 @@ var MDParser = (function () {
           flush();
           var f2 = document.createDocumentFragment();
           f2.appendChild(txt(m[1]));
-          parent.appendChild(makeAnchor(m[1], f2)); i += m[0].length; continue;
+          parent.appendChild(inLink ? f2 : makeAnchor(m[1], f2)); i += m[0].length; continue;
         }
         buf += c; i++; continue;
       }
-      if ((c === "h" || c === "H" || c === "w" || c === "W") &&
+      if (!inLink && (c === "h" || c === "H" || c === "w" || c === "W") &&
           !/[A-Za-z0-9/:._-]/.test(i > 0 ? s.charAt(i - 1) : "")) { // bare autolink
         m = AUTOLINK_RE.exec(s.slice(i, i + LINK_WIN));
         var cut = m ? m[0] : "", ce = cut.length;
@@ -306,7 +315,7 @@ var MDParser = (function () {
     }
   }
   function tokenizeInline(text) {
-    budget(text); refs = Object.create(null);
+    budget(text); refs = Object.create(null); inLink = 0;
     var frag = document.createDocumentFragment();
     inlineInto(frag, text); return frag;
   }
@@ -392,10 +401,11 @@ var MDParser = (function () {
       var li = el("li");
       var needsBlocks = itemLines.some(function (x) { return x.trim() === ""; }) ||
         itemLines.slice(1).some(function (x) { return x.trim() !== ""; });
-      var q = queue.length, task = TASK_RE.exec(m[4]), host = li;
+      var q = queue.length, host = li; // queue[q] will be the text of the item's first paragraph
       if (needsBlocks) { parseBlocks(itemLines, li); host = li.firstElementChild; }
       else later(li, itemLines[0]);
-      if (task && host && /^(LI|P)$/.test(host.tagName)) { // queue[q] is the text of the item's first paragraph
+      var task = host && /^(LI|P)$/.test(host.tagName) && TASK_RE.exec(queue[q][1]);
+      if (task) {
         var box = el("input");
         box.setAttribute("type", "checkbox"); box.setAttribute("disabled", "");
         if (task[1] !== " ") box.setAttribute("checked", "");
@@ -465,7 +475,7 @@ var MDParser = (function () {
   }
   function parse(text) {
     budget(text);
-    hlLeft = HL_MAX_SPANS; refs = Object.create(null); refCount = 0; queue = [];
+    hlLeft = HL_MAX_SPANS; refs = Object.create(null); refCount = 0; queue = []; inLink = 0;
     var frag = document.createDocumentFragment();
     parseBlocks(String(text == null ? "" : text).replace(/\r\n?/g, "\n").split("\n"), frag);
     for (var k = 0; k < queue.length; k++) inlineInto(queue[k][0], queue[k][1]);
