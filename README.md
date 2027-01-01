@@ -25,6 +25,8 @@ Screenshots of `docs/demo.md` rendered by the real `content/` scripts
 - A table of contents on the left for documents with headings. Hidden on
   narrow screens. Drag its right edge to resize it (8-40rem, default 14rem;
   or focus the edge and use the arrow keys); the width is saved.
+- Links to a heading in the same document (`[Install](#install)`) work as on
+  GitHub.
 - Anywhere else, the toolbar button opens a popup with the theme, the reading
   width (30-200rem; default 46rem), a Full width switch and a Syntax
   highlighting switch.
@@ -67,7 +69,7 @@ This is the point of the project.
   the rendered page, so Firefox does not look up the hosts of your links
   either: rendering a file triggers no requests. The GitHub click opens the
   file's own raw address in a normal tab.
-- **Link allowlist.** Only `#fragment`, relative, `http(s):` and `mailto:`
+- **Link allowlist.** Applies to inline and reference links alike. Only `#fragment`, relative, `http(s):` and `mailto:`
   links become anchors (`rel="noopener noreferrer nofollow"`). `javascript:`,
   `data:`, `file:`, `vbscript:`, protocol-relative `//`, `/` or `\` paths and
   Windows drive-letter paths (`c|/...`) render as plain text. A relative link
@@ -98,10 +100,9 @@ then the page stays raw and the extensions menu shows "Can't read and change
 data on this site".
 
 **Permanent:** Firefox release builds only install signed add-ons. Signing your
-own copy needs a (free) addons.mozilla.org account. Unlisted copies are never
-public and do not update themselves: repeat the steps for a new version.
-
-On the website, without API keys:
+own copy needs a (free) addons.mozilla.org account. Copies submitted as
+**On your own** are never public and do not update themselves: repeat the steps
+for a new version.
 
 1. Download `simple-md-viewer-X.Y.Z.xpi` from the
    [latest release](https://github.com/icadariu/simple-md-viewer/releases/latest).
@@ -110,20 +111,6 @@ On the website, without API keys:
 3. In `about:addons`, open the gear menu, choose **Install Add-on From File…**
    and pick the signed `.xpi`.
 4. Allow local files as described above.
-
-Or from a terminal:
-
-1. Create API credentials at
-   <https://addons.mozilla.org/developers/addon/api/key/> and export them as
-   `WEB_EXT_API_KEY` and `WEB_EXT_API_SECRET`.
-2. Check out the release to install (`git checkout vX.Y.Z`) and run
-   `make sign`. It refuses anything but a clean release tag, because
-   addons.mozilla.org accepts each version only once. It uploads as
-   **unlisted** (never public) and writes the signed `.xpi` to `dist/`.
-   `make sign CHANNEL=listed` submits a new version of the public listing
-   instead.
-3. Install the signed `.xpi` from `dist/` and allow local files, as in steps 3
-   and 4 above.
 
 Firefox Developer Edition, Nightly or ESR can instead install the unsigned
 `.xpi` from the GitHub release, or from `make build`
@@ -175,8 +162,13 @@ against a minimal fake DOM, then the release scripts and the packaged version.
   (fenced blocks are highlighted for the languages listed above; indent with
   spaces, a tab-indented block renders as a paragraph)
 - Blockquotes, ordered and unordered lists (nestable)
+- Task lists (`- [ ]`, `- [x]`) as read-only checkboxes
 - Tables (GFM pipe syntax, with alignment)
 - Links `[text](url)`, autolinks, images (as `[image: alt]` text)
+- Reference links `[text][label]`, `[label][]`, `[label]`, and the same forms
+  for images (`![alt][label]`). A label, and a `[label]: url "title"`
+  definition, must fit on one line; titles are ignored. Past 10000
+  definitions, or with a URL over 1000 characters, a definition shows as text
 - Hard line breaks (two trailing spaces or backslash)
 
 ## Not supported
@@ -190,9 +182,7 @@ Not yet:
 
 - Images — they show as `[image: alt]` text; nothing is loaded from disk or
   network ([#5](https://github.com/icadariu/simple-md-viewer/issues/5)).
-- Reference links and task lists
-  ([#2](https://github.com/icadariu/simple-md-viewer/issues/2)), footnotes
-  ([#3](https://github.com/icadariu/simple-md-viewer/issues/3)).
+- Footnotes ([#3](https://github.com/icadariu/simple-md-viewer/issues/3)).
 
 ## Files
 
@@ -208,7 +198,7 @@ simple-md-viewer/
 │   └── popup.html / popup.js  Toolbar popup: saved settings, GitHub file click
 ├── icons/               Add-on icons (48, 96)
 ├── docs/                README screenshots, demo.md and the script that takes them
-├── Makefile             make build / lint / sign / test / release / screenshots
+├── Makefile             make build / lint / test / release / screenshots
 ├── .github/             CI and release workflows and their scripts
 └── test/
     ├── check.js         Zero-dependency regression check (node)

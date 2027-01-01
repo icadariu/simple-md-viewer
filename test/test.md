@@ -38,6 +38,12 @@ Escapes (must show backslash content literally): \*not italic\*, \`not code\`,
 - **Must render as plain text, no anchor:** [click me](javascript:alert(1))
 - **Must render as plain text, no anchor:** [xss](data:text/html,<script>alert(1)</script>)
 - **Must render as plain text, no anchor:** [local](file:///etc/passwd)
+- Reference links: [full][mdn], [mdn][], [MDN], and ![a badge][mdn] as a placeholder
+- **Must render as plain text, no anchor:** [reference to javascript][bad]
+- **Must stay literal:** [no such label][nope]
+
+[mdn]: https://developer.mozilla.org/ "definitions are not shown"
+[bad]: javascript:alert(1)
 
 ## Images (must become 🖼 placeholders — zero network requests)
 
@@ -61,6 +67,14 @@ Comments are hidden<!-- must not show -->, except in code: `<!-- shown -->`.
   - Nested bullet c
 - Item three with continuation line
   merged into the same paragraph.
+
+- [ ] Open task
+- [x] Done task with **bold**
+  - [ ] Nested task
+
+- [x] Task with a second paragraph
+
+  The second paragraph.
 
 1. First
 2. Second
