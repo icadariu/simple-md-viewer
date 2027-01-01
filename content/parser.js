@@ -24,7 +24,7 @@ var MDParser = (function () {
   // long run. Hence the lookaheads that pin the fence run, the optional info group, and
   // the s flag (a "." that stops at U+2028 sends the item spaces into a retry loop).
   var ITEM_RE = /^( *)([-*+]|\d{1,9}[.)])( +)(.*)$/s,
-      FENCE_RE = /^( {0,3})(`{3,}(?!`)|~{3,}(?!~))[ \t]*(?:([^`\s]+)[ \t]*)?$/,
+      FENCE_RE = /^( {0,3})(`{3,}(?!`)(?=[^`]*$)|~{3,}(?!~))[ \t]*(?:(\S+).*)?$/s, // group 3: language, rest ignored
       ATX_RE = /^( {0,3})(#{1,6})(?:[ \t]+(.*))?$/s,
       HR_RE = /^ {0,3}(?:(?:\*[ \t]*){3,}|(?:-[ \t]*){3,}|(?:_[ \t]*){3,})$/,
       QUOTE_RE = /^ {0,3}>/, ABS_RE = /^https?:\/\//i,
