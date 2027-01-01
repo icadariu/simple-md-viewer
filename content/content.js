@@ -91,24 +91,49 @@
   var bar = document.createElement("div");
   bar.className = "mdreader-bar";
   bar.appendChild(btn);
+  // "#slug" links: GitHub's slug of a heading, looked up to the id we generated. Ids never
+  // contain document text, so a heading cannot shadow a page global (DOM clobbering).
+  function slugify(text) {
+    return text.toLowerCase().replace(/[^\p{L}\p{M}\p{N}\p{Pc}\- ]|\ufe0f/gu, "").replace(/ /g, "-");
+  }
+  function headingText(n) { // without our "[image: alt]" placeholders, which GitHub's slug does not have
+    if (n.className === "md-img") return "";
+    if (!n.childNodes || !n.childNodes.length) return n.textContent || n.data || "";
+    return Array.prototype.map.call(n.childNodes, headingText).join("");
+  }
+  function addSlug(slugs, slug, id) { // repeated headings get -1, -2, ... like on GitHub
+    var s = slug;
+    while (s in slugs) s = slug + "-" + ++slugs[slug].n;
+    slugs[s] = { id: id, n: 0 };
+  }
+  function linkHeadings(frag, slugs) {
+    Array.prototype.forEach.call(frag.querySelectorAll("a"), function (a) {
+      var href = a.getAttribute("href") || "", slug;
+      if (href.charAt(0) !== "#") return;
+      try { slug = slugify(decodeURIComponent(href.slice(1))); } catch (e) { return; } // malformed %
+      if (slug && slug in slugs) a.setAttribute("href", "#" + slugs[slug].id);
+    });
+  }
   function setView(next) {
     if (next && !article) {
       try {
         article = document.createElement("article");
         article.className = "md-viewer";
         var frag = MDParser.parse(raw);
-        var nav = document.createElement("nav"), n = 0; // collect before append: it empties frag
+        var nav = document.createElement("nav"), n = 0, slugs = Object.create(null); // collect before append: it empties frag
         nav.className = "mdreader-toc";
         nav.setAttribute("aria-label", "Table of contents");
         Array.prototype.forEach.call(frag.children, function (h) {
           if (!/^H[1-6]$/.test(h.tagName) || !h.textContent.trim()) return; // bare "#" would be an unlabeled link
           var a = document.createElement("a");
           h.id = "mdreader-h" + n;
+          addSlug(slugs, slugify(headingText(h)), h.id);
           a.setAttribute("href", "#mdreader-h" + n++);
           a.className = "mdreader-toc-l" + h.tagName.charAt(1);
           a.textContent = h.textContent;
           nav.appendChild(a);
         });
+        linkHeadings(frag, slugs);
         article.appendChild(frag);
         if (n) toc = nav;
       } catch (e) { // parser missing or pathological input: keep the raw view
