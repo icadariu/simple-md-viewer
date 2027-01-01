@@ -35,13 +35,13 @@ var MDParser = (function () {
       HR_RE = /^ {0,3}(?:(?:\*[ \t]*){3,}|(?:-[ \t]*){3,}|(?:_[ \t]*){3,})$/,
       // [label]: url "title" on one line. "[^" is a footnote, not a reference.
       DEF_RE = /^ {0,3}\[(?!\^)((?:[^\[\]\\]|\\.){1,999})\]:[ \t]*(<[^<>\s]*>|[^<\s]\S*)(?:[ \t]+(?:"[^"]*"|'[^']*'|\([^()]*\)))?[ \t]*$/,
-      NOTE_RE = /^ {0,3}\[\^([^\s\[\]]{1,200})\]:[ \t]*(.*)$/s,
-      NOTE_REF_RE = /^\[\^([^\s\[\]]{1,200})\]/,
       TASK_RE = /^\[([ xX])\][ \t]+(?=\S)/,
       QUOTE_RE = /^ {0,3}>/, ABS_RE = /^https?:\/\//i,
       ESC_RE = /^\\([\\`*_{}\[\]()#+\-.!~|<>%$])/,
       AUTOLINK_RE = /^(https?:\/\/[^\s<]+|www\.[^\s<]+)/i,
       AUTOLINK_ANGLE_RE = /^<((?:https?:\/\/|mailto:)[^\s<>]+)>/i,
+      NOTE_RE = /^ {0,3}\[\^([^\s\[\]]{1,200})\]:[ \t]*(.*)$/s,
+      NOTE_REF_RE = /^\[\^([^\s\[\]]{1,200})\]/,
       COMMENT_RE = /^ {0,3}<!--/,
       LEAD_TAB_RE = /^[^\S\t]*\t/, // a tab somewhere in the indentation
       TRAIL_PUNCT = "),.;:!?'\"`]";
@@ -452,6 +452,25 @@ var MDParser = (function () {
     if (body.children.length) table.appendChild(body);
     out.appendChild(table); return j;
   }
+  function blockNote(lines, i, col) { // [^label]: text, lazy lines, then anything indented by 4; returns the next line, or i if over the cap
+    var m = NOTE_RE.exec(lines[i]), key = refKey(m[1]), body = [m[2]], j = i + 1;
+    if (!(key in notes) && noteCount >= MAX_NOTES) return i;
+    while (j < lines.length) {
+      var k = j;
+      while (k < lines.length && lines[k].trim() === "") k++;
+      if (k < lines.length && indentOf(lines[k], col) >= 4) {
+        for (; j < k; j++) body.push("");
+        body.push(dedent(lines[j++], 4, col)); continue;
+      }
+      if (k > j || k === lines.length || body[body.length - 1].trim() === "" || isBlockStart(lines[j], col)) break;
+      body.push(lines[j++]);
+    }
+    var outer = queue, li = el("li"); // its own queue: a note nobody refers to must not count as a reference
+    queue = [];
+    if (!(key in notes)) { noteCount++; notes[key] = { li: li, queue: queue, uses: 0, n: 0 }; } // the first definition wins
+    parseBlocks(body, li, col + 4);
+    queue = outer; return j;
+  }
   function blockList(lines, i, out, col) {
     var first = itemOf(lines[i], col);
     var listIndent = first[1].length, ordered = /\d/.test(first[2]);
@@ -501,25 +520,6 @@ var MDParser = (function () {
     var start = parseInt(first[2], 10); // digits only (ITEM_RE, at most 9); NaN for a bullet
     if (ordered && start !== 1) list.setAttribute("start", String(start));
     out.appendChild(list); return j;
-  }
-  function blockNote(lines, i, col) { // [^label]: text, lazy lines, then anything indented by 4; returns the next line, or i if over the cap
-    var m = NOTE_RE.exec(lines[i]), key = refKey(m[1]), body = [m[2]], j = i + 1;
-    if (!(key in notes) && noteCount >= MAX_NOTES) return i;
-    while (j < lines.length) {
-      var k = j;
-      while (k < lines.length && lines[k].trim() === "") k++;
-      if (k < lines.length && indentOf(lines[k], col) >= 4) {
-        for (; j < k; j++) body.push("");
-        body.push(dedent(lines[j++], 4, col)); continue;
-      }
-      if (k > j || k === lines.length || body[body.length - 1].trim() === "" || isBlockStart(lines[j], col)) break;
-      body.push(lines[j++]);
-    }
-    var outer = queue, li = el("li"); // its own queue: a note nobody refers to must not count as a reference
-    queue = [];
-    if (!(key in notes)) { noteCount++; notes[key] = { li: li, queue: queue, uses: 0, n: 0 }; } // the first definition wins
-    parseBlocks(body, li, col + 4);
-    queue = outer; return j;
   }
   function parseBlocks(lines, out, col) {
     var i = 0, cost = lines.length;
