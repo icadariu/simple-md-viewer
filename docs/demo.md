@@ -12,7 +12,7 @@ Renders local and GitHub **Markdown** files in Firefox as clean HTML. Open any
 ## Install
 
 ```sh
-web-ext build --ignore-files "test/**" "docs/**" Makefile
+make build # writes "dist/simple-md-viewer-<version>.xpi"
 ```
 
 | Extension     | Rendered | Notes             |

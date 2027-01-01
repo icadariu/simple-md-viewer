@@ -40,11 +40,11 @@ Screenshots of `docs/demo.md` rendered by the real `content/` scripts
 This is the point of the project.
 
 - **Two permissions: `storage` and `activeTab`.** `storage` only remembers the
-  popup settings (two widths, the Full width switch, a theme name and a
-  highlight switch).
+  settings: the popup's (reading width, Full width switch, theme name and
+  highlight switch) and the table of contents width you drag on the page.
   `activeTab` only lets the popup read the address of the tab you clicked it
   on, to recognise a GitHub Markdown file. No background script, no extension
-  messaging; the popup writes to storage and pages read from it. Settings
+  messaging; the popup and the pages share settings through storage. Settings
   are clamped numbers applied only to two CSS variables, and the theme and
   highlight switch are allowlisted attributes on `<html>`.
 - **Highlighting stays inert and bounded.** A from-scratch, linear tokenizer
@@ -81,7 +81,9 @@ This is the point of the project.
 
 ## Install
 
-**Temporary (any Firefox, resets on browser restart):**
+Needs Firefox 140 or later on desktop.
+
+**Temporary (resets on browser restart):**
 
 1. Open `about:debugging#/runtime/this-firefox`.
 2. Click **Load Temporary Add-on…** and pick `manifest.json`.
@@ -94,7 +96,21 @@ Firefox blocks every extension from `file://` pages until you opt in
 then the page stays raw and the extensions menu shows "Can't read and change
 data on this site".
 
-**Permanent:** Firefox release builds only install signed add-ons.
+**Permanent:** Firefox release builds only install signed add-ons. Signing your
+own copy needs a (free) addons.mozilla.org account. Unlisted copies are never
+public and do not update themselves: repeat the steps for a new version.
+
+On the website, without API keys:
+
+1. Download `simple-md-viewer-X.Y.Z.xpi` from the
+   [latest release](https://github.com/icadariu/simple-md-viewer/releases/latest).
+2. Submit it at <https://addons.mozilla.org/developers/addon/submit/distribution>,
+   choosing **On your own**, then download the signed `.xpi`.
+3. In `about:addons`, open the gear menu, choose **Install Add-on From File…**
+   and pick the signed `.xpi`.
+4. Allow local files as described above.
+
+Or from a terminal:
 
 1. Create API credentials at
    <https://addons.mozilla.org/developers/addon/api/key/> and export them as
@@ -105,9 +121,8 @@ data on this site".
    **unlisted** (never public) and writes the signed `.xpi` to `dist/`.
    `make sign CHANNEL=listed` submits a new version of the public listing
    instead.
-3. In `about:addons`, open the gear menu, choose **Install Add-on From File…**
-   and pick the signed `.xpi` from `dist/`.
-4. Allow local files as described above.
+3. Install the signed `.xpi` from `dist/` and allow local files, as in steps 3
+   and 4 above.
 
 Firefox Developer Edition, Nightly or ESR can instead install the unsigned
 `.xpi` from the GitHub release, or from `make build`
@@ -156,17 +171,27 @@ against a minimal fake DOM, then the release scripts and the packaged version.
 - Headings (`#` … `######`, setext), paragraphs, thematic breaks (`---`)
 - Bold, italic, bold+italic, strikethrough (`~~text~~`)
 - Inline code, fenced (```` ``` ```` / `~~~`) and indented code blocks
-  (fenced blocks are highlighted for the languages listed above)
+  (fenced blocks are highlighted for the languages listed above; indent with
+  spaces, a tab-indented block renders as a paragraph)
 - Blockquotes, ordered and unordered lists (nestable)
 - Tables (GFM pipe syntax, with alignment)
 - Links `[text](url)`, autolinks, images (as `[image: alt]` text)
 - Hard line breaks (two trailing spaces or backslash)
 
-## Not supported (by design)
+## Not supported
+
+By design:
 
 - Raw HTML passthrough — HTML tags stay visible as text.
-- Images — nothing is ever loaded from disk or network.
-- Task lists, footnotes, reference links, export.
+- Export.
+
+Not yet:
+
+- Images — they show as `[image: alt]` text; nothing is loaded from disk or
+  network ([#5](https://github.com/icadariu/simple-md-viewer/issues/5)).
+- Reference links and task lists
+  ([#2](https://github.com/icadariu/simple-md-viewer/issues/2)), footnotes
+  ([#3](https://github.com/icadariu/simple-md-viewer/issues/3)).
 
 ## Files
 

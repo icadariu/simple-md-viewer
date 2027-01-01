@@ -3,7 +3,7 @@
 A release is a `vX.Y.Z` tag on `main`. Every PR merged since the previous tag
 goes into that one release. The `release` workflow tests and packages the
 extension and publishes the GitHub release: `simple-md-viewer-X.Y.Z.xpi` (unsigned), a
-`checksums.txt`, and (once the repo is public) a build provenance attestation.
+`checksums.txt`, and a build provenance attestation.
 
 The tag is the only place the version lives. The build stamps it into the
 packaged `manifest.json`; the one in the repo stays at `0.0.0`, never bump it.
@@ -43,7 +43,8 @@ it, which starts the same workflow.
 ## Install it in release Firefox
 
 Release Firefox only installs signed add-ons, and signing is not part of the
-workflow. After the release:
+workflow. After the release, upload the `.xpi` on the website as described in
+the README (no API keys), or sign it from a terminal:
 
 ```sh
 git fetch --tags && git checkout vX.Y.Z
