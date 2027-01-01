@@ -51,6 +51,7 @@ body.mdreader-rendered {
     }
 
     p, ul, ol, table, pre, blockquote { margin: 0 0 1rem; }
+    .md-alert-title { margin-bottom: 0.35rem; }
   }
 
   h1 { font-size: 1.9rem; border-bottom: 1px solid light-dark(#e2e5e9, #2a313a); padding-bottom: 0.3em; }
@@ -162,6 +163,15 @@ body.mdreader-rendered {
     color: light-dark(#57606a, #9aa4af);
     border-left: 4px solid light-dark(#d0d7de, #3a434e);
   }
+
+  /* ---- alerts ("> [!NOTE]") ---- */
+  .md-alert { color: inherit; border-left-color: var(--md-alert); }
+  .md-alert-title { font-weight: 700; color: var(--md-alert); }
+  .md-alert-note { --md-alert: light-dark(#0969da, #4493f8); }
+  .md-alert-tip { --md-alert: light-dark(#1a7f37, #3fb950); }
+  .md-alert-important { --md-alert: light-dark(#8250df, #ab7df8); }
+  .md-alert-warning { --md-alert: light-dark(#9a6700, #d29922); }
+  .md-alert-caution { --md-alert: light-dark(#cf222e, #f85149); }
 
   /* ---- lists ---- */
   ul, ol { padding-left: 1.6em; }

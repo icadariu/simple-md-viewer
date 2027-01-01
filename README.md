@@ -166,6 +166,8 @@ opening a file makes no request. CI runs both.
 - Inline code, fenced (```` ``` ```` / `~~~`) and indented code blocks
   (fenced blocks are highlighted for the languages listed above)
 - Blockquotes, ordered and unordered lists (nestable)
+- GitHub alerts (`> [!NOTE]`, `TIP`, `IMPORTANT`, `WARNING`, `CAUTION`); as on
+  GitHub, not inside a list or another quote
 - Task lists (`- [ ]`, `- [x]`) as read-only checkboxes
 - Tables (GFM pipe syntax, with alignment)
 - Links `[text](url)`, autolinks, images (as `[image: alt]` text)

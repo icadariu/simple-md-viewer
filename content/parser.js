@@ -21,6 +21,7 @@
  * 7. Reference links use the same safeUrl/makeAnchor path as inline links. Definitions live
  *    in a prototype-less object, are capped (MAX_REFS), and each use is charged its URL length.
  * 8. Task list checkboxes are always disabled and have no listeners.
+ * 9. The label of an alert ("> [!NOTE]") only selects a fixed class and title from ALERTS.
  */
 var MDParser = (function () {
   "use strict";
@@ -34,6 +35,7 @@ var MDParser = (function () {
       // [label]: url "title" on one line. "[^" is a footnote, not a reference.
       DEF_RE = /^ {0,3}\[(?!\^)((?:[^\[\]\\]|\\.){1,999})\]:[ \t]*(<[^<>\s]*>|[^<\s]\S*)(?:[ \t]+(?:"[^"]*"|'[^']*'|\([^()]*\)))?[ \t]*$/,
       TASK_RE = /^\[([ xX])\][ \t]+(?=\S)/,
+      ALERT_RE = /^ {0,3}\[!([a-z]{1,9})\][ \t]*$/i,
       QUOTE_RE = /^ {0,3}>/, ABS_RE = /^https?:\/\//i,
       ESC_RE = /^\\([\\`*_{}\[\]()#+\-.!~|<>%$])/,
       AUTOLINK_RE = /^(https?:\/\/[^\s<]+|www\.[^\s<]+)/i,
@@ -465,6 +467,11 @@ var MDParser = (function () {
     if (ordered && start !== 1) list.setAttribute("start", String(start));
     out.appendChild(list); return j;
   }
+  var ALERTS = { NOTE: "Note", TIP: "Tip", IMPORTANT: "Important", WARNING: "Warning", CAUTION: "Caution" };
+  function alertOf(inner) { // label of the alert a quote's lines make, else ""; the label line alone is no alert
+    var m = ALERT_RE.exec(inner[0] || ""), label = m ? m[1].toUpperCase() : "";
+    return Object.prototype.hasOwnProperty.call(ALERTS, label) && inner.slice(1).some(function (x) { return x.trim() !== ""; }) ? label : "";
+  }
   function parseBlocks(lines, out, col) {
     var i = 0, cost = lines.length;
     for (var c = 0; c < lines.length; c++) cost += lines[c].length;
@@ -505,7 +512,16 @@ var MDParser = (function () {
           if (q.trim() !== "" && inner.length && !isBlockStart(q, col)) { inner.push(q); i++; continue; }
           break;
         }
-        var bq = el("blockquote");
+        var skip = 0;
+        while (skip < inner.length && inner[skip].trim() === "") skip++;
+        inner = inner.slice(skip); // an alert label may follow blank lines
+        var bq = el("blockquote"), label = col === 0 ? alertOf(inner) : ""; // col > 0: inside a list or quote, where GitHub has no alerts
+        if (label) {
+          bq.className = "md-alert md-alert-" + label.toLowerCase();
+          var title = el("p");
+          title.className = "md-alert-title"; title.textContent = ALERTS[label];
+          bq.appendChild(title); inner.shift();
+        }
         parseBlocks(inner, bq, qcol + 1); out.appendChild(bq); continue;
       }
       if (line.indexOf("|") !== -1 && i + 1 < lines.length && isTableSep(lines[i + 1])) { i = blockTable(lines, i, out, col); continue; }
