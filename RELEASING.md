@@ -45,8 +45,8 @@ it, which starts the same workflow.
 Release Firefox only installs signed add-ons, and signing is not part of the
 workflow. After the release, upload its `.xpi` on the addons.mozilla.org website:
 **On your own** for a copy only you install (see the README), **On this site**
-for the public listing. No API key is involved, and there is no target that
-signs from a terminal: that would run npm packages next to the key.
+for the public listing. This needs no API key. There is no terminal signing
+target: it would run unpinned npm packages with the key in the environment.
 
 addons.mozilla.org accepts each version once, so upload only the file from a
 GitHub release, never a local build.

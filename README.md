@@ -97,8 +97,9 @@ then the page stays raw and the extensions menu shows "Can't read and change
 data on this site".
 
 **Permanent:** Firefox release builds only install signed add-ons. Signing your
-own copy needs a (free) addons.mozilla.org account. Unlisted copies are never
-public and do not update themselves: repeat the steps for a new version.
+own copy needs a (free) addons.mozilla.org account. Copies submitted as
+**On your own** are never public and do not update themselves: repeat the steps
+for a new version.
 
 1. Download `simple-md-viewer-X.Y.Z.xpi` from the
    [latest release](https://github.com/icadariu/simple-md-viewer/releases/latest).
