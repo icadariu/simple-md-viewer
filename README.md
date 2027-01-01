@@ -79,8 +79,9 @@ This is the point of the project.
   node; the text is never rewritten.
 - **Bounded cost.** The parser is linear with fixed scan windows and a step
   budget per character; input that exhausts it (crafted to stall the parser)
-  is left raw, as are files over 2 MB (characters). `test/check.js` times
-  known adversarial inputs.
+  is left raw, as are files over 2 MB (characters) and files that would create
+  more than 200000 page elements, such as a table with that many cells.
+  `test/check.js` times known adversarial inputs.
 
 ## Install
 
