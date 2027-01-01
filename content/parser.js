@@ -17,6 +17,9 @@
  * 6. Code highlighting builds spans with textContent only; the tokenizer (highlight.js) is
  *    linear and spans are capped per document (HL_MAX_SPANS) - over the cap a block stays
  *    plain text.
+ * 7. Reference links use the same safeUrl/makeAnchor path as inline links. Definitions live
+ *    in a prototype-less object, are capped (MAX_REFS), and each use is charged its URL length.
+ * 8. Task list checkboxes are always disabled and have no listeners.
  */
 var MDParser = (function () {
   "use strict";
@@ -27,6 +30,9 @@ var MDParser = (function () {
       FENCE_RE = /^( {0,3})(`{3,}(?!`)(?=[^`]*$)|~{3,}(?!~))[ \t]*(?:(\S+).*)?$/s, // group 3: language, rest ignored
       ATX_RE = /^( {0,3})(#{1,6})(?:[ \t]+(.*))?$/s,
       HR_RE = /^ {0,3}(?:(?:\*[ \t]*){3,}|(?:-[ \t]*){3,}|(?:_[ \t]*){3,})$/,
+      // [label]: url "title" on one line. "[^" is a footnote, not a reference.
+      DEF_RE = /^ {0,3}\[(?!\^)((?:[^\[\]\\]|\\.){1,999})\]:[ \t]*(<[^<>\s]*>|[^<\s]\S*)(?:[ \t]+(?:"[^"]*"|'[^']*'|\([^()]*\)))?[ \t]*$/,
+      TASK_RE = /^\[([ xX])\][ \t]+(?=\S)/,
       QUOTE_RE = /^ {0,3}>/, ABS_RE = /^https?:\/\//i,
       ESC_RE = /^\\([\\`*_{}\[\]()#+\-.!~|>%$])/,
       AUTOLINK_RE = /^(https?:\/\/[^\s<]+|www\.[^\s<]+)/i,
@@ -42,6 +48,18 @@ var MDParser = (function () {
   function spend(n) { if ((steps -= n) < 0) throw new Error("Simple MD Viewer: parse budget exceeded"); }
   // Invariant 6: cap highlight spans per parse; ~1 span per char of a 2 MB file is the same DOM amplification as an oversized table.
   var HL_MAX_SPANS = 20000, hlLeft = 0;
+  // Inline text waits in a queue until all blocks are parsed: a definition may follow its use.
+  var MAX_REFS = 10000, refs = Object.create(null), refCount = 0, queue = [];
+  function later(node, text) { queue.push([node, text]); }
+  function refKey(label) { return label.trim().replace(/\s+/g, " ").toLowerCase().toUpperCase(); }
+  function define(line) { // true when the line is a definition (and is dropped from the output)
+    var m = DEF_RE.exec(line), key = m && refKey(m[1]);
+    if (!key || m[2].length > LINK_SPAN) return false;
+    if (key in refs) return true; // the first definition wins
+    if (refCount >= MAX_REFS) return false;
+    refs[key] = m[2].replace(/^<(.*)>$/, "$1"); refCount++;
+    return true;
+  }
   function el(tag) { return document.createElement(tag); }
   function txt(s) { return document.createTextNode(s); }
   function codeBlock(text, info) {
@@ -110,7 +128,7 @@ var MDParser = (function () {
     spend(k - from);
     return -1;
   }
-  // s starts with "[" — returns {text, url, len} or null (no reference links).
+  // s starts with "[" — returns {text, url, len} or null. Inline link first, then reference.
   // Scans at most LINK_SPAN chars from the "[" (invariant 5): a farther-away "]" is
   // treated as literal text, which caps the per-"[" retry cost to a constant.
   function parseLinkTarget(s) {
@@ -123,7 +141,8 @@ var MDParser = (function () {
       k++;
     }
     spend(k);
-    if (k >= s.length || s.charAt(k) !== "]" || s.charAt(k + 1) !== "(") return null;
+    if (k >= s.length || s.charAt(k) !== "]") return null;
+    if (s.charAt(k + 1) !== "(") return parseRef(s, k);
     var text = s.slice(1, k), p = k + 2, pd = 0;
     while (p < s.length && p - k <= LINK_SPAN) {
       var c2 = s.charAt(p);
@@ -133,12 +152,25 @@ var MDParser = (function () {
       p++;
     }
     spend(p - k);
-    if (p >= s.length || s.charAt(p) !== ")") return null;
+    if (p >= s.length || s.charAt(p) !== ")") return parseRef(s, k);
     var url = s.slice(k + 2, p).trim();
     if (/^<.*>$/.test(url)) url = url.slice(1, -1);
     var sp = url.search(/\s/);
     if (sp !== -1) url = url.slice(0, sp); // drop optional title
     return { text: text, url: url, len: p + 1 };
+  }
+  function parseRef(s, k) { // [text][label], [label][] or [label]; s.charAt(k) is the "]" of the first pair
+    var text = s.slice(1, k), label = text, len = k + 1;
+    if (s.charAt(k + 1) === "[") {
+      var e = k + 2;
+      while (e < s.length && e - k <= LINK_SPAN && s.charAt(e) !== "]" && s.charAt(e) !== "[") e += s.charAt(e) === "\\" ? 2 : 1;
+      spend(e - k);
+      if (s.charAt(e) === "]") { label = s.slice(k + 2, e).trim() ? s.slice(k + 2, e) : text; len = e + 1; }
+    }
+    var url = refs[refKey(label)];
+    if (url === undefined) return null;
+    spend(url.length); // a short reference to a long URL must not multiply the output
+    return { text: text, url: url, len: len };
   }
   function inlineLine(parent, s) {
     var buf = "", i = 0, starts = null, bounds = null, bi = 0;
@@ -274,7 +306,7 @@ var MDParser = (function () {
     }
   }
   function tokenizeInline(text) {
-    budget(text);
+    budget(text); refs = Object.create(null);
     var frag = document.createDocumentFragment();
     inlineInto(frag, text); return frag;
   }
@@ -310,7 +342,7 @@ var MDParser = (function () {
     splitRow(lines[i]).forEach(function (cell, k) {
       var th = el("th");
       if (aligns[k]) th.className = "md-al-" + aligns[k];
-      inlineInto(th, cell); htr.appendChild(th);
+      later(th, cell); htr.appendChild(th);
     });
     thead.appendChild(htr); table.appendChild(thead);
     var body = el("tbody"), j = i + 2;
@@ -321,7 +353,7 @@ var MDParser = (function () {
       for (var k2 = 0; k2 < aligns.length; k2++) {
         var td = el("td");
         if (aligns[k2]) td.className = "md-al-" + aligns[k2];
-        inlineInto(td, cells[k2] || ""); tr.appendChild(td);
+        later(td, cells[k2] || ""); tr.appendChild(td);
       }
       body.appendChild(tr); j++;
     }
@@ -360,8 +392,17 @@ var MDParser = (function () {
       var li = el("li");
       var needsBlocks = itemLines.some(function (x) { return x.trim() === ""; }) ||
         itemLines.slice(1).some(function (x) { return x.trim() !== ""; });
-      if (needsBlocks) parseBlocks(itemLines, li);
-      else inlineInto(li, itemLines[0]);
+      var q = queue.length, task = TASK_RE.exec(m[4]), host = li;
+      if (needsBlocks) { parseBlocks(itemLines, li); host = li.firstElementChild; }
+      else later(li, itemLines[0]);
+      if (task && host && /^(LI|P)$/.test(host.tagName)) { // queue[q] is the text of the item's first paragraph
+        var box = el("input");
+        box.setAttribute("type", "checkbox"); box.setAttribute("disabled", "");
+        if (task[1] !== " ") box.setAttribute("checked", "");
+        host.appendChild(box);
+        queue[q][1] = queue[q][1].replace(TASK_RE, "");
+        li.className = "md-task";
+      }
       list.appendChild(li);
     }
     out.appendChild(list); return j;
@@ -385,7 +426,7 @@ var MDParser = (function () {
       if (ATX_RE.test(line)) {
         m = ATX_RE.exec(line);
         var h = el("h" + m[2].length);
-        inlineInto(h, (m[3] || "").trim().replace(/\s#+$/, "").trim());
+        later(h, (m[3] || "").trim().replace(/\s#+$/, "").trim());
         out.appendChild(h); i++; continue;
       }
       if (QUOTE_RE.test(line)) { // recursive: strip one ">" level, re-parse
@@ -409,23 +450,26 @@ var MDParser = (function () {
         out.appendChild(codeBlock(buf2.join("\n"), "")); continue;
       }
       if (ITEM_RE.test(line)) { i = blockList(lines, i, out); continue; }
+      if (define(line)) { i++; continue; }
       if (i + 1 < lines.length && /^ {0,3}=+ *$/.test(lines[i + 1])) { // setext h1
-        var h1 = el("h1"); inlineInto(h1, line.trim()); out.appendChild(h1); i += 2; continue;
+        var h1 = el("h1"); later(h1, line.trim()); out.appendChild(h1); i += 2; continue;
       }
       if (i + 1 < lines.length && /^ {0,3}-+ *$/.test(lines[i + 1])) { // setext h2
-        var h2 = el("h2"); inlineInto(h2, line.trim()); out.appendChild(h2); i += 2; continue;
+        var h2 = el("h2"); later(h2, line.trim()); out.appendChild(h2); i += 2; continue;
       }
       var para = [line.replace(/^[ \t]+/, "")]; i++;
       while (i < lines.length && !isBlockStart(lines[i])) { para.push(lines[i].replace(/^[ \t]+/, "")); i++; }
       var p = el("p");
-      inlineInto(p, para.join("\n")); out.appendChild(p);
+      later(p, para.join("\n")); out.appendChild(p);
     }
   }
   function parse(text) {
     budget(text);
-    hlLeft = HL_MAX_SPANS;
+    hlLeft = HL_MAX_SPANS; refs = Object.create(null); refCount = 0; queue = [];
     var frag = document.createDocumentFragment();
     parseBlocks(String(text == null ? "" : text).replace(/\r\n?/g, "\n").split("\n"), frag);
+    for (var k = 0; k < queue.length; k++) inlineInto(queue[k][0], queue[k][1]);
+    queue = [];
     return frag;
   }
   return { parse: parse, tokenizeInline: tokenizeInline, isSafeUrl: safeUrl };
